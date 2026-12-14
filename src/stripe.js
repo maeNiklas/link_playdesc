@@ -74,7 +74,13 @@ function createMockStripe() {
     },
     async getCheckout(sid) { const s = sessions.get(sid); if (!s) throw new StripeError('No such checkout session', 404); return s; },
     async getSubscription(sid) { const s = subs.get(sid); if (!s) throw new StripeError('No such subscription', 404); return s; },
-    async updateSubscription(sid) { return subs.get(sid); },
+    async updateSubscription(sid, p = {}) {
+      const s = subs.get(sid);
+      if (!s) throw new StripeError('No such subscription', 404);
+      if (p.cancel_at_period_end !== undefined) s.cancel_at_period_end = p.cancel_at_period_end;
+      if (p.trial_end === 'now') { s.trial_end = Math.floor(Date.now() / 1000); s.status = 'active'; } else if (p.trial_end) { s.trial_end = p.trial_end; s.status = 'trialing'; }
+      return s;
+    },
     async createSubscriptionItem(p) { const s = subs.get(p.subscription); const it = { id: id('si'), quantity: p.quantity, price: { product: p.price_data.product, unit_amount: p.price_data.unit_amount } }; s.items.data.push(it); return it; },
     async updateSubscriptionItem(iid, p) { for (const s of subs.values()) { const it = s.items.data.find((x) => x.id === iid); if (it) { it.quantity = p.quantity; return it; } } throw new StripeError('No such item', 404); },
     async deleteSubscriptionItem(iid) { for (const s of subs.values()) s.items.data = s.items.data.filter((x) => x.id !== iid); return { deleted: true }; },

@@ -141,3 +141,47 @@ test('the subscription follows the number of LinkedIn accounts (extra accounts b
     server.close();
   }
 });
+
+test('the admin can move the paid-from date or make an account free forever – an added card in Stripe follows', async () => {
+  const { server, call, admin, getCtx } = await startServer();
+  try {
+    const { tenants, billing } = await getCtx.root();
+    const put = (id, body) => call(`/api/admin/tenants/${id}`, { method: 'PUT', cookie: admin, body });
+    const t = (await call('/api/admin/tenants', { cookie: admin, body: { name: 'Move AB', plan: 'free', paidFrom: day(-2), sendInvite: false } })).body.tenant;
+    assert.equal(t.access.state, 'payment_required');
+
+    // A locked customer gets more time: open again, no Stripe involved.
+    let r = (await put(t.id, { paidFrom: day(10) })).body;
+    assert.equal(r.tenant.access.state, 'trial');
+    assert.equal(r.tenant.paidFrom, day(10));
+    assert.deepEqual(r.stripe, { skipped: 'no subscription' });
+    // Free forever (the date is cleared), and back to a date.
+    r = (await put(t.id, { plan: 'free', paidFrom: '' })).body;
+    assert.equal(r.tenant.access.state, 'free');
+    assert.equal(r.tenant.paidFrom, '');
+    r = (await put(t.id, { plan: 'free', paidFrom: day(20) })).body;
+    assert.equal(r.tenant.access.state, 'trial');
+
+    // The customer adds a card during the free period → a trialing subscription until the date.
+    const co = await billing.checkout(t.id, { origin: 'http://x' });
+    await billing.confirm(t.id, new URL(co.url).searchParams.get('session_id'));
+    const row = await tenants.get(t.id, { fresh: true });
+    assert.equal(row.subscription_status, 'trialing');
+
+    // Moving the date moves the first charge in Stripe.
+    r = (await put(t.id, { paidFrom: day(45) })).body;
+    assert.equal(r.stripe.updated.trial_end, Math.floor(swedishMidnight(day(45)).getTime() / 1000));
+    assert.equal(r.stripe.updated.cancel_at_period_end, false);
+    assert.match(r.stripe.text, /first charged on/);
+    // Free forever ends the subscription before anything is charged.
+    r = (await put(t.id, { plan: 'free', paidFrom: '' })).body;
+    assert.deepEqual(r.stripe.updated, { cancel_at_period_end: true });
+    assert.equal(r.tenant.access.state, 'free');
+    // A date that has passed: the free period in Stripe ends now.
+    r = (await put(t.id, { plan: 'free', paidFrom: day(-1) })).body;
+    assert.equal(r.stripe.updated.trial_end, 'now');
+    assert.equal(r.tenant.access.state, 'subscribed');
+  } finally {
+    server.close();
+  }
+});

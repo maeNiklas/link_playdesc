@@ -206,7 +206,38 @@ function createBillingService({ db, tenants, stripe, secret, pricing = PRICING, 
     return { ignored: ev.type };
   }
 
-  return { checkout, confirm, portal, syncQuantity, syncAllQuantities, setupWebhook, webhookSecret, status, handleEvent };
+  /**
+   * After the account type or the paid-from date changed: makes an existing Stripe subscription follow it, so the
+   * customer is never charged before the (new) date, and not at all on a free-forever or invoice account.
+   * Returns { skipped } or { updated, text } with a sentence for the admin.
+   */
+  async function followPlan(tenantId, now = new Date()) {
+    if (!stripe) return { skipped: 'no stripe' };
+    const t = await tenants.get(tenantId, { fresh: true });
+    if (!t?.stripe_subscription_id || !PAYING.has(t.subscription_status)) return { skipped: 'no subscription' };
+    const plan = t.plan || 'paid';
+    let p;
+    let text;
+    if (plan === 'free' && !t.paid_from) {
+      p = { cancel_at_period_end: true };
+      text = 'The card subscription in Stripe ends at the end of the current period – nothing more is charged.';
+    } else if (plan === 'paid' && (t.billing_method || 'invoice') !== 'stripe') {
+      p = { cancel_at_period_end: true };
+      text = 'The card subscription in Stripe ends at the end of the current period – the customer pays by invoice from now on.';
+    } else if (plan === 'free' && t.paid_from > swedishDate(now)) {
+      p = { cancel_at_period_end: false, trial_end: Math.floor(swedishMidnight(t.paid_from).getTime() / 1000), proration_behavior: 'none' };
+      text = `The card in Stripe is first charged on ${t.paid_from}.`;
+    } else {
+      p = { cancel_at_period_end: false };
+      if (t.subscription_status === 'trialing') { p.trial_end = 'now'; p.proration_behavior = 'none'; }
+      text = t.subscription_status === 'trialing' ? 'The free period in Stripe ends now and the card is charged.' : 'The card subscription in Stripe continues.';
+    }
+    await stripe.updateSubscription(t.stripe_subscription_id, p);
+    log(`Stripe subscription for ${t.name} follows the account type: ${JSON.stringify(p)}`);
+    return { updated: p, text };
+  }
+
+  return { checkout, confirm, portal, syncQuantity, followPlan, syncAllQuantities, setupWebhook, webhookSecret, status, handleEvent };
 }
 
 module.exports = { createBillingService, accessFor, swedishDate, swedishMidnight, PAYING };

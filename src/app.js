@@ -977,7 +977,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.post('/api/admin/tenants', requirePlatformAdmin, wrap(async (req, res) => {
     const { tenants } = await getCtx.root();
     const b = req.body || {};
-    const t = await tenants.create({ name: b.name, by: req.user, plan: b.plan, contactName: b.contactName, contactEmail: b.contactEmail, notes: b.notes });
+    const t = await tenants.create({ name: b.name, by: req.user, plan: b.plan, contactName: b.contactName, contactEmail: b.contactEmail, notes: b.notes, paidFrom: b.paidFrom, billingMethod: b.billingMethod });
     // The contact person becomes the customer's first admin and gets the invitation by email.
     let invitation = null;
     if (t.contact_email) {
@@ -1045,7 +1045,12 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     }
     const t = await tenants.update(id, b, { accountsOnKey });
     if (b.accountIds !== undefined) { try { await (await getCtx.root()).billing.syncQuantity(t.id); } catch (err) { console.error('Stripe quantity:', err.message); } }
-    res.json({ tenant: publicTenant(t) });
+    // A changed account type or paid-from date: an existing card subscription follows it.
+    let stripe = null;
+    if (b.plan !== undefined || b.paidFrom !== undefined || b.billingMethod !== undefined) {
+      try { stripe = await (await getCtx.root()).billing.followPlan(t.id); } catch (err) { stripe = { error: `Stripe could not be updated: ${err.message}. Change the subscription in Stripe by hand.` }; }
+    }
+    res.json({ tenant: publicTenant(await tenants.get(t.id, { fresh: true }) || t), stripe });
   }));
 
   app.delete('/api/admin/tenants/:id', requirePlatformAdmin, wrap(async (req, res) => {

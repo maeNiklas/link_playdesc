@@ -705,3 +705,8 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .sg-doc { margin-top: 8px; } .sg-doc > summary { cursor: pointer; font-size: 13px; }
 .notice.info { background: var(--info-bg); border-color: transparent; color: var(--info); margin: 10px 0 0; }
 .ib-suggest-more { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.warn-text { color: var(--warn); margin: 0; }
+.warn-text:empty { display: none; }
+#ad-paidfrom-date { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
+#ad-paidfrom-date[hidden] { display: none; }
+.row-actions { display: flex; gap: 8px; flex-wrap: wrap; }

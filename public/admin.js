@@ -170,7 +170,7 @@ const planChipBase = (t) => (t.own ? '<span class="muted">–</span>' : t.plan =
 // ---------- New customer / edit details (one form) ----------
 let custEditing = null; // the customer being edited, or null for a new one
 let custCreated = null;
-function openCustomerForm(t = null) {
+function openCustomerForm(t = null, { focusPlan = false } = {}) {
   custEditing = t;
   const f = $('#ad-cust-form');
   f.reset();
@@ -191,20 +191,44 @@ function openCustomerForm(t = null) {
     f.notes.value = t.notes || '';
     $(`[name=plan][value=${t.plan === 'free' ? 'free' : 'paid'}]`, f).checked = true;
     f.paidFrom.value = t.paidFrom || '';
+    $(`[name=freeKind][value=${t.paidFrom ? 'until' : 'forever'}]`, f).checked = true;
     f.billingMethod.value = t.billingMethod || 'invoice';
   }
+  if (!t) $('[name=freeKind][value=forever]', f).checked = true;
   syncPlanFields();
   $('#ad-cust-dialog').showModal();
-  f.name.focus();
+  if (focusPlan && !own) ($('[name=plan]:checked', f) || f.name).focus(); else f.name.focus();
 }
 /** Free accounts can get a date when they become paid; paid accounts pick invoice or card. */
 function syncPlanFields() {
   const f = $('#ad-cust-form');
   const free = $('[name=plan]:checked', f)?.value === 'free';
+  const until = $('[name=freeKind]:checked', f)?.value === 'until';
   $('#ad-paidfrom-row').hidden = !free;
   $('#ad-method-row').hidden = free;
+  $('#ad-paidfrom-date').hidden = !until;
+  f.paidFrom.required = free && until;
+  if (free && until && !f.paidFrom.value) f.paidFrom.value = ymdIn(30);
+  const sub = custEditing?.access?.subscribed;
+  const hint = $('#ad-paidfrom-hint');
+  hint.className = 'small';
+  hint.textContent = '';
+  if (free && !until && sub) { hint.className = 'small warn-text'; }
+  if (free && !until) {
+    $('#ad-freekind-note').textContent = sub ? 'The customer has a card subscription in Stripe – it ends at the end of the current period, nothing more is charged.' : '';
+  } else $('#ad-freekind-note').textContent = '';
+  if (free && until) {
+    const d = f.paidFrom.value;
+    const days = d ? Math.round((Date.parse(`${d}T12:00:00Z`) - Date.parse(`${ymdIn(0)}T12:00:00Z`)) / 86400e3) : null;
+    if (days == null) hint.textContent = 'Pick the date.';
+    else if (days <= 0) { hint.className = 'small error'; hint.textContent = `The date has ${days < 0 ? 'passed' : 'come'} – from now on the customer only gets in after paying by card${sub ? ' (the card in Stripe is charged now)' : ''}.`; }
+    else { hint.className = 'small muted'; hint.textContent = `${days} ${days === 1 ? 'day' : 'days'} from today. Nothing is charged before then${sub ? ' – the card already added in Stripe is first charged on that date' : ''}.`; }
+  }
 }
-$$('#ad-cust-form [name=plan]').forEach((r) => r.addEventListener('change', syncPlanFields));
+/** Today (Swedish time) plus n days, as YYYY-MM-DD. */
+const ymdIn = (n) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' }).format(new Date(Date.now() + n * 86400e3));
+$$('#ad-cust-form [name=plan], #ad-cust-form [name=freeKind]').forEach((r) => r.addEventListener('change', syncPlanFields));
+$('#ad-cust-form [name=paidFrom]').addEventListener('input', syncPlanFields);
 $('#ad-new').addEventListener('click', () => openCustomerForm(null));
 $('#ad-cust-cancel').addEventListener('click', () => $('#ad-cust-dialog').close());
 $('#ad-cust-form').addEventListener('submit', async (e) => {
@@ -214,7 +238,7 @@ $('#ad-cust-form').addEventListener('submit', async (e) => {
     name: f.name.value.trim(), contactName: f.contactName.value.trim(), contactEmail: f.contactEmail.value.trim(),
     plan: $('[name=plan]:checked', f)?.value || 'paid', notes: f.notes.value.trim(),
   };
-  if (body.plan === 'free') body.paidFrom = f.paidFrom.value || '';
+  if (body.plan === 'free') body.paidFrom = $('[name=freeKind]:checked', f)?.value === 'until' ? f.paidFrom.value || '' : '';
   else { body.billingMethod = f.billingMethod.value; body.paidFrom = ''; }
   const btn = $('#ad-cust-submit');
   btn.disabled = true;
@@ -222,9 +246,9 @@ $('#ad-cust-form').addEventListener('submit', async (e) => {
   try {
     if (custEditing) {
       if (custEditing.own) { delete body.contactName; delete body.contactEmail; delete body.plan; delete body.paidFrom; delete body.billingMethod; }
-      await api(`/admin/tenants/${custEditing.id}`, { method: 'PUT', body });
+      const r = await api(`/admin/tenants/${custEditing.id}`, { method: 'PUT', body });
       $('#ad-cust-dialog').close();
-      toast('Saved');
+      toast(r.stripe?.error || (r.stripe?.text ? `Saved. ${r.stripe.text}` : 'Saved'), !!r.stripe?.error);
       openCustomer(custEditing.id);
       return;
     }
@@ -260,6 +284,47 @@ async function copyText(input) {
 const emailState = (i) => (!i.email ? '' : i.email_sent_at ? `<div class="muted small">Emailed ${fmt(i.email_sent_at)}</div>`
   : i.email_error ? `<div class="small error" title="${esc(i.email_error)}">Email not sent</div>` : '');
 
+// ---------- Account type on the customer page: change the paid-from date, or make it free forever ----------
+function renderPlanPanel(t) {
+  $('#ad-d-plan-panel').hidden = !!t.own;
+  if (t.own) return;
+  const a = t.access || {};
+  const card = a.subscribed ? ` A card is added in Stripe${a.pastDue ? ' – the last payment failed' : ''}.` : '';
+  const text = {
+    free: 'Free forever – the customer never has to pay.',
+    trial: `Free until <strong>${esc(fmtYmd(t.paidFrom))}</strong>. From then on the customer must pay by card (Stripe) to get in.${card}`,
+    payment_required: `Became a paid account on <strong>${esc(fmtYmd(t.paidFrom))}</strong>. <span class="error">Locked until the customer pays by card.</span>`,
+    subscribed: `Paid by card (Stripe)${t.paidFrom ? ` since ${esc(fmtYmd(t.paidFrom))}` : ''}.${a.pastDue ? ' <span class="error">The last payment failed.</span>' : ''}`,
+    invoice: 'Paid – invoiced outside playdesc.',
+  }[a.state] || (t.plan === 'free' ? 'Free.' : 'Paid.');
+  $('#ad-d-plan').innerHTML = text;
+  const free = t.plan === 'free';
+  const btns = [
+    `<button type="button" class="small" data-plan-act="change">${free && t.paidFrom ? 'Change date' : 'Change account type'}</button>`,
+    free && t.paidFrom ? '<button type="button" class="small" data-plan-act="forever">Make free forever</button>' : '',
+    free && t.paidFrom ? '<button type="button" class="small" data-plan-act="plus30">+30 days</button>' : '',
+  ];
+  $('#ad-d-plan-actions').innerHTML = btns.join('');
+  $$('[data-plan-act]').forEach((b) => b.addEventListener('click', () => planAction(t, b.dataset.planAct)));
+}
+async function planAction(t, act) {
+  if (act === 'change') { openCustomerForm(t, { focusPlan: true }); return; }
+  let body;
+  if (act === 'forever') {
+    if (!confirm(`Make ${t.name} free forever? They will never have to pay.${t.access?.subscribed ? ' Their card subscription in Stripe ends at the end of the current period.' : ''}`)) return;
+    body = { plan: 'free', paidFrom: '' };
+  } else {
+    const base = t.paidFrom && t.paidFrom > ymdIn(0) ? t.paidFrom : ymdIn(0);
+    const d = new Date(`${base}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 30);
+    body = { plan: 'free', paidFrom: d.toISOString().slice(0, 10) };
+  }
+  try {
+    const r = await api(`/admin/tenants/${t.id}`, { method: 'PUT', body });
+    toast(r.stripe?.error || `${act === 'forever' ? `${t.name} is free forever` : `Free until ${fmtYmd(body.paidFrom)}`}${r.stripe?.text ? `. ${r.stripe.text}` : ''}`, !!r.stripe?.error);
+    openCustomer(t.id);
+  } catch (err) { toast(err.message, true); }
+}
+
 // ---------- One customer ----------
 async function openCustomer(id) {
   $('#ad-list').hidden = true;
@@ -275,8 +340,9 @@ async function openCustomer(id) {
   $('#ad-d-name').innerHTML = `${esc(t.name)} <span class="chip ${(STATUS[t.status] || [])[1] || 'neutral'}">${(STATUS[t.status] || [t.status])[0]}</span>`;
   $('#ad-d-meta').textContent = t.own
     ? `This is ${t.name}, your own company – your own copy of the app.`
-    : [`${t.access?.state === 'trial' ? `Free until ${fmtYmd(t.paidFrom)}, then paid by card` : t.access?.state === 'payment_required' ? 'Locked until the customer pays by card' : t.access?.state === 'subscribed' ? 'Paid by card (Stripe)' : t.plan === 'free' ? 'Free' : 'Paid (invoice)'} account${t.billing ? ` – ${kr(t.billing.monthly)}/month (${t.billing.accounts} LinkedIn ${t.billing.accounts === 1 ? 'account' : 'accounts'})` : ''}`, [t.contactName, t.contactEmail].filter(Boolean).join(', '),
+    : [`${t.access?.state === 'trial' ? `Free until ${fmtYmd(t.paidFrom)}` : t.access?.state === 'payment_required' ? 'Locked (not paid)' : t.access?.state === 'subscribed' ? 'Paid by card (Stripe)' : t.plan === 'free' ? 'Free forever' : 'Paid (invoice)'}${t.billing ? ` – ${kr(t.billing.monthly)}/month (${t.billing.accounts} LinkedIn ${t.billing.accounts === 1 ? 'account' : 'accounts'})` : ''}`, [t.contactName, t.contactEmail].filter(Boolean).join(', '),
       `added ${fmtDay(t.createdAt)}${t.createdBy ? ' by ' + t.createdBy : ''}`].filter(Boolean).join(' · ') + (t.notes ? ` · ${t.notes}` : '');
+  renderPlanPanel(t);
   $('#ad-d-status').textContent = t.status === 'paused' ? 'Activate' : 'Pause';
   $('#ad-d-status').hidden = t.own;
   $('#ad-danger').hidden = t.own;
