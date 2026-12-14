@@ -710,3 +710,6 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 #ad-paidfrom-date { display: flex; flex-direction: column; gap: 4px; margin-top: 4px; }
 #ad-paidfrom-date[hidden] { display: none; }
 .row-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Web research: long words and links never push the text outside the card */
+.v3-research, .v3-research-done, .sg-card { min-width: 0; max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+.v3-research-list > li, .v3-research-openers > li, .sg-findings li { min-width: 0; }

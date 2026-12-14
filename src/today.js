@@ -907,12 +907,33 @@ const REPLY_SCHEMA = {
 // How many of the latest LinkedIn messages between sender and recipient the AI reads before writing.
 const CONVO_COUNT = 20;
 const asJson = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
+/**
+ * ChatGPT's web search puts citations inside the text – "([site.com](https://…long url…))" – which make the text hard
+ * to read and break the layout. The sources are shown separately, so the inline ones are taken out (links keep their label).
+ */
+function stripCitations(text) {
+  return String(text ?? '')
+    .replace(/\s*\(\s*\[[^\]]*\]\(\s*https?:\/\/[^)\s]*\)\s*\)/g, '')
+    .replace(/\[([^\]]*)\]\(\s*https?:\/\/[^)\s]*\)/g, '$1')
+    .replace(/\s*\(\s*https?:\/\/[^)\s]*\)/g, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\s+([.,;:])/g, '$1')
+    .trim();
+}
+/** Cleans every text in a research result (URL fields are kept as they are). */
+function cleanResearch(v, key = '') {
+  if (typeof v === 'string') return /url|website/i.test(key) ? v : stripCitations(v);
+  if (Array.isArray(v)) return v.map((x) => cleanResearch(x, key));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, cleanResearch(x, k)]));
+  return v;
+}
 function publicResearch(r) {
-  return { id: r.id, status: r.status, result: r.result ? asJson(r.result) : null, sources: r.sources ? asJson(r.sources) : [], error: r.error,
+  return { id: r.id, status: r.status, result: r.result ? cleanResearch(asJson(r.result)) : null, sources: r.sources ? asJson(r.sources) : [], error: r.error,
     provider: r.provider, model: r.model, createdAt: r.created_at, finishedAt: r.finished_at, createdBy: r.created_by };
 }
 /** Research findings as text for the message prompt (uncertain identity: company facts only). */
-function researchText(rs) {
+function researchText(raw) {
+  const rs = cleanResearch(raw);
   const lowId = rs.identity?.confidence === 'low';
   const findings = (rs.findings || []).filter((f) => !lowId || f.about === 'company');
   return [
@@ -950,4 +971,4 @@ const RESEARCH_SCHEMA = {
   },
 };
 
-module.exports = { createTodayService, SOURCES };
+module.exports = { stripCitations, createTodayService, SOURCES };
