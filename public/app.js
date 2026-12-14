@@ -1179,7 +1179,7 @@ function v3Card(it, accounts) {
       <div class="v3-who">
         <div class="pr-name">${tlLink(it.profile_url, esc(it.name || 'Unknown'))}</div>
         <div class="pr-title">${esc(it.headline || '')}${it.company && !String(it.headline || '').includes(it.company) ? ` · ${esc(it.company)}` : ''}</div>
-        <div class="pr-meta">${it.accounts.length ? [...new Set(it.accounts.map((a) => a.name))].map((n) => `<span class="chip info">Connected to ${esc(n)}</span>`).join('') : '<span class="chip neutral">Not connected</span>'}</div>
+        <div class="pr-meta">${it.accounts.length ? [...new Set(it.accounts.map((a) => a.name))].map((n) => `<span class="chip info">Connected to ${esc(n)}</span>`).join('') : '<span class="chip neutral">Not connected</span>'}${contactBits(it.contact)}</div>
       </div>
       <div class="pr-score ${scoreClass(it.priority)}" title="Priority (0–100)">${it.priority}</div>
     </div>
@@ -1290,6 +1290,19 @@ function flowsFor(it) {
   const ids = new Set(it.accounts.map((a) => a.id));
   const names = new Set(it.accounts.map((a) => String(a.name || '').toLowerCase()));
   return (v3.data?.flows || []).filter((f) => ids.has(f.sender_account_id) || names.has(String(f.sender_account_name || '').toLowerCase()));
+}
+/** When we last messaged each other on LinkedIn, and a 👍 if they reacted to one of our own posts. */
+function contactBits(c, { compact = false } = {}) {
+  if (!c) return '';
+  const lc = c.lastContact;
+  const last = lc
+    ? `<span class="contact-last" title="Last LinkedIn message ${esc(fmtDateTime(lc.at))}, from ${lc.fromMe ? `you${lc.account ? ` (${esc(lc.account)})` : ''}` : 'them'}">💬 ${compact ? '' : 'Last message '}${fmtDate(lc.at)} · ${lc.fromMe ? 'from you' : 'from them'}</span>`
+    : (compact ? '' : '<span class="contact-last none">💬 No LinkedIn messages yet</span>');
+  const lk = c.likes;
+  const like = lk
+    ? `<span class="like-badge" title="${esc(`Liked ${lk.count === 1 ? 'one of your posts' : `${lk.count} of your posts`}: ${lk.posts.map((x) => `“${x.text || 'post'}”${x.at ? ` (${fmtDate(x.at)})` : ''}`).join(', ')}`)}">👍${compact ? (lk.count > 1 ? `<span>${lk.count}</span>` : '') : `<span>Liked ${lk.count === 1 ? 'your post' : `${lk.count} of your posts`}</span>`}</span>`
+    : '';
+  return `<span class="contact-bits">${like}${last}</span>`;
 }
 function v3FlowBlock(it) {
   const p = it.flow;
@@ -1574,6 +1587,7 @@ function flCard(p, f) {
       <div class="v3-who">
         <div class="pr-name">${tlLink(p.profile_url, esc(p.name || 'Unknown'))}</div>
         <div class="pr-title">${esc(p.headline || '')}</div>
+        <div class="pr-meta">${contactBits(p.contact)}</div>
         <div class="pr-meta">${(FL_STATUS[p.status] || FL_STATUS.new)(p)}</div>
       </div>
     </div>
@@ -1684,7 +1698,7 @@ function renderCandidates() {
         <input type="checkbox" value="${esc(c.key)}"${c.in_this ? ' disabled checked' : fl.sel.has(c.key) ? ' checked' : ''}>
         ${personPic(c.name, c.picture, 'sm')}
         <span class="fl-cand-who"><strong>${esc(c.name || 'Unknown')}</strong><span class="muted small">${esc(c.headline || '')}</span></span>
-        <span class="fl-cand-tags">${c.in_this ? '<span class="chip neutral">In this flow</span>' : ''}${c.in_flow && !c.in_this ? `<span class="chip warn">In “${esc(c.in_flow)}”</span>` : ''}${c.conversation_at ? `<span class="chip info">Conversation ${fmtDate(c.conversation_at)}</span>` : ''}${c.last_sent ? `<span class="chip neutral">Last sent ${fmtDate(c.last_sent)}</span>` : ''}</span>
+        <span class="fl-cand-tags">${c.in_this ? '<span class="chip neutral">In this flow</span>' : ''}${c.in_flow && !c.in_this ? `<span class="chip warn">In “${esc(c.in_flow)}”</span>` : ''}${contactBits(c.contact, { compact: true })}</span>
       </label>`).join('');
     $$('#fl-cand input[type=checkbox]:not([disabled])').forEach((x) => x.addEventListener('change', () => { x.checked ? fl.sel.add(x.value) : fl.sel.delete(x.value); flSelCount(); }));
   }

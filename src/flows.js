@@ -20,7 +20,7 @@ const clip = (s, n) => { const x = String(s ?? '').replace(/\s+/g, ' ').trim(); 
 const iso = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
 const days = (v) => Math.max(1, Math.min(30, Math.round(Number(v) || 5)));
 
-function createFlowsService({ db, ai, today, prospects, schedule, contextText, listAccounts, log = console.log }) {
+function createFlowsService({ db, ai, today, prospects, schedule, contextText, listAccounts, facts = async () => ({}), log = console.log }) {
   async function senderOf(flow) {
     const accounts = await listAccounts();
     const s = accounts.find((a) => a.id === flow.sender_account_id)
@@ -78,7 +78,10 @@ function createFlowsService({ db, ai, today, prospects, schedule, contextText, l
   async function get(id) {
     const flow = await flowRow(id);
     const rows = await db.all(`${PERSON_SQL} WHERE p.flow_id = $1 ORDER BY p.id`, [id]);
-    return { flow, people: rows.map(publicPerson) };
+    const people = rows.map(publicPerson);
+    const f = await facts(people);
+    for (const p of people) p.contact = f[p.key] || null;
+    return { flow, people };
   }
   /** For the lists (Work on today etc.): each person's latest flow, so the card can show it. */
   async function forKeys(keys) {
@@ -134,11 +137,11 @@ function createFlowsService({ db, ai, today, prospects, schedule, contextText, l
         (SELECT MAX(sent_at) FROM prospect_messages pm WHERE pm.person_key = c.profile_url AND pm.status = 'sent') AS last_sent
       ${base} ORDER BY t.last_at DESC NULLS LAST, c.name LIMIT ${PAGE} OFFSET $4`, [flow.sender_account_id, flow.sender_account_name || '', term, Math.max(0, Number(offset) || 0)]);
     const inThis = new Set((await db.all('SELECT person_key FROM flow_people WHERE flow_id = $1', [id])).map((r) => r.person_key));
-    return {
-      total, offset: Number(offset) || 0, page: PAGE,
-      people: rows.map((r) => ({ key: r.profile_url, name: r.name, headline: r.job_title, picture: r.profile_picture, conversation_at: r.last_at,
-        last_sent: r.last_sent, in_flow: r.in_flow, in_this: inThis.has(r.profile_url) })),
-    };
+    const people = rows.map((r) => ({ key: r.profile_url, name: r.name, headline: r.job_title, picture: r.profile_picture, conversation_at: r.last_at,
+      last_sent: r.last_sent, in_flow: r.in_flow, in_this: inThis.has(r.profile_url) }));
+    const f = await facts(people);
+    for (const p of people) p.contact = f[p.key] || null;
+    return { total, offset: Number(offset) || 0, page: PAGE, people };
   }
   async function addPeople(id, keys) {
     const flow = await flowRow(id);

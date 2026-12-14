@@ -114,6 +114,8 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     try { r.accepted = await ctx.outreach.deliverHeld(); } catch (err) { r.acceptedError = err.message; }
     // Replies to the inbox (each account at most every 20 minutes – list_inbox costs credits).
     try { r.inbox = await ctx.inbox.sync({ ifStale: true, timeBudgetMs: 10000 }); } catch (err) { r.inboxError = err.message; }
+    // Who reacted to our own posts (each account at most every 12 hours).
+    try { r.myLikes = await ctx.mylikes.syncAll({ ifStale: true, timeBudgetMs: 8000 }); } catch (err) { r.myLikesError = err.message; }
     return r;
   }
 
@@ -701,28 +703,30 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
 
   // ---------- Version 3: "Who should I work on today?" (all logged-in users) ----------
   /** Adds each person's outreach flow (if any) and the flows that can be started from a list. */
-  async function withFlows(flows, data) {
+  async function withFlows(flows, data, mylikes) {
     const d = data || { list: null, items: [] };
     const byKey = await flows.forKeys((d.items || []).map((i) => i.key));
-    for (const it of d.items || []) it.flow = byKey[it.key] || null;
+    // Last LinkedIn message between us and whether they liked one of our posts.
+    const facts = mylikes ? await mylikes.facts((d.items || []).map((i) => ({ key: i.key, name: i.name }))) : {};
+    for (const it of d.items || []) { it.flow = byKey[it.key] || null; it.contact = facts[it.key] || null; }
     const all = await flows.list();
     return { ...d, flows: all.map((f) => ({ id: f.id, name: f.name, sender_account_id: f.sender_account_id, sender_account_name: f.sender_account_name, followup_days: f.followup_days })) };
   }
   app.get('/api/v3/today', wrap(async (req, res) => {
-    const { today, connections, flows } = await getCtx(req.tenantId);
+    const { today, connections, flows, mylikes } = await getCtx(req.tenantId);
     const source = String(req.query.source || 'all');
     const [data, accounts] = await Promise.all([req.query.list ? today.get(toId(req.query.list)) : today.latest(source), connections.linkedinAccounts().catch(() => [])]);
-    res.json({ ...(await withFlows(flows, data)), accounts });
+    res.json({ ...(await withFlows(flows, data, mylikes)), accounts });
   }));
   app.post('/api/v3/today/build', wrap(async (req, res) => {
-    const { today, connections, prospects, viewers, flows } = await getCtx(req.tenantId);
+    const { today, connections, prospects, viewers, flows, mylikes } = await getCtx(req.tenantId);
     const source = String((req.body || {}).source || 'all');
     // First judge everything new against the Context, so the list is built on up-to-date scores.
     const scoring = await scoreBeforeBuild({ source, prospects, viewers, timeBudgetMs: 30000 });
     const b = req.body || {};
     const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined });
     if (source === 'discover') data.criteria = await today.getCriteria();
-    res.json({ ...(await withFlows(flows, data)), scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
+    res.json({ ...(await withFlows(flows, data, mylikes)), scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
   }));
   // ---------- Outreach flows: two LinkedIn messages per person, approved by the user ----------
   app.get('/api/v3/flows', wrap(async (req, res) => {

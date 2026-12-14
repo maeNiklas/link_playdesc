@@ -376,6 +376,29 @@ const SCHEMA = `
     UNIQUE (flow_id, person_key)
   );
   CREATE INDEX IF NOT EXISTS flow_people_status ON flow_people (status, step2_due_at);
+  -- Who reacted to our own LinkedIn posts (synced per connected account)
+  CREATE TABLE IF NOT EXISTS my_post_reactions (
+    id SERIAL PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    account_name TEXT NOT NULL DEFAULT '',
+    post_url TEXT NOT NULL,
+    post_text TEXT NOT NULL DEFAULT '',
+    post_at TIMESTAMPTZ,
+    person_key TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    reaction_type TEXT,
+    detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (account_id, post_url, person_key)
+  );
+  CREATE INDEX IF NOT EXISTS my_post_reactions_person ON my_post_reactions (person_key);
+  CREATE TABLE IF NOT EXISTS my_posts_sync (
+    account_id TEXT PRIMARY KEY,
+    profile_url TEXT,
+    last_sync_at TIMESTAMPTZ,
+    posts INTEGER NOT NULL DEFAULT 0,
+    error TEXT
+  );
   CREATE TABLE IF NOT EXISTS person_profiles (
     profile_url TEXT PRIMARY KEY,
     data JSONB NOT NULL,

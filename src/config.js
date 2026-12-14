@@ -21,6 +21,7 @@ const { createBillingService } = require('./billing');
 const { createViewersService } = require('./viewers');
 const { createTodayService } = require('./today');
 const { createFlowsService } = require('./flows');
+const { createMyLikesService } = require('./mylikes');
 const { createLinkedinConnectService } = require('./linkedinConnect');
 
 /** Parses APP_USERS, e.g. "Niklas:secret;Lisa:other". */
@@ -181,9 +182,10 @@ function makeContextFactory(config) {
     });
     const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
       activityMinScore: () => prospects.activityMinScore(), noteMax, excludedKeys: (keys) => inbox.excludedKeys(keys) });
-    const flows = createFlowsService({ db, ai, today, prospects, schedule, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
+    const mylikes = createMyLikesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
+    const flows = createFlowsService({ db, ai, today, prospects, schedule, facts: (people) => mylikes.facts(people), contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
     replyCheck = (m) => flows.replyCheck(m);
-    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox, flows };
+    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox, flows, mylikes };
   }
 
   async function getCtx(tenantId = 1) {
