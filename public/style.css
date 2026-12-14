@@ -774,3 +774,15 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .like-badge { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; line-height: 1; padding: 3px 6px; border-radius: 999px; background: var(--ok-bg); border: 1px solid var(--border); cursor: help; }
 .like-badge span { font-size: 11px; font-weight: 700; color: var(--ok); }
 .fl-cand-tags .contact-bits { margin-left: 0; }
+
+/* Company criteria: under Context and on each search */
+.cx-crit { margin: 0 0 16px; display: grid; gap: 10px; }
+.cx-crit-head { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.cx-crit-head p { margin: 4px 0 0; }
+.cx-crit textarea { width: 100%; font: inherit; }
+.cx-crit .row { margin-top: 0; }
+.v3-crit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 4px 0 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--sidebar); }
+.v3-crit label { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-weight: 600; cursor: pointer; }
+.v3-crit input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; }
+.v3-crit-info, #v3-crit-info { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .cx-crit-head { flex-direction: column; } }

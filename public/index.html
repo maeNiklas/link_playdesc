@@ -169,6 +169,10 @@
             <button id="v3-refresh" class="small">Make a new list</button>
           </div>
         </div>
+        <div class="v3-crit" id="v3-crit" hidden>
+          <label><input type="checkbox" id="v3-crit-on"> <span>Use company criteria</span></label>
+          <span class="muted small" id="v3-crit-info"></span>
+        </div>
         <ol class="v3-steps">
           <li data-step="1"><span>1</span>Pick people</li>
           <li data-step="2"><span>2</span>Write messages</li>
@@ -370,6 +374,17 @@
               <button type="submit" class="primary" id="cx-site-go">Understand our offering</button>
             </div>
             <p class="small" id="cx-site-status" hidden></p>
+          </form>
+          <form id="cx-crit" class="panel cx-crit">
+            <div class="cx-crit-head">
+              <div>
+                <strong>Company criteria</strong>
+                <p class="muted small">What makes a company relevant to talk to – industry, size, geography, business model, signs that they have the problem you solve, and who to leave out. Every search (Work on today, Profile viewers, Activity, Find new people, Engaged now) can use these as a requirement: tick <em>Use company criteria</em> on the search.</p>
+              </div>
+              <button type="button" class="small" id="cx-crit-suggest">Suggest from Context</button>
+            </div>
+            <textarea id="cx-crit-text" rows="7" maxlength="4000" placeholder="E.g.&#10;- B2B companies in Sweden, Norway or Denmark&#10;- 20–500 employees&#10;- Has its own sales team selling to other companies&#10;- Not consultancies or agencies selling the same thing"></textarea>
+            <div class="row"><button type="submit" class="primary small" id="cx-crit-save">Save criteria</button><span class="small muted" id="cx-crit-status"></span></div>
           </form>
           <div id="cx-list" class="cx-list"></div>
         </section>

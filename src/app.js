@@ -724,9 +724,22 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     // First judge everything new against the Context, so the list is built on up-to-date scores.
     const scoring = await scoreBeforeBuild({ source, prospects, viewers, timeBudgetMs: 30000 });
     const b = req.body || {};
-    const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined });
+    const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined, companyCriteria: !!b.companyCriteria });
     if (source === 'discover') data.criteria = await today.getCriteria();
     res.json({ ...(await withFlows(flows, data, mylikes)), scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
+  }));
+  // ---------- Company criteria (under Context; each search can use them) ----------
+  app.get('/api/v3/company-criteria', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json({ text: await today.getCompanyCriteria() });
+  }));
+  app.put('/api/v3/company-criteria', requireAdmin, wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json({ text: await today.saveCompanyCriteria((req.body || {}).text) });
+  }));
+  app.post('/api/v3/company-criteria/suggest', requireAdmin, wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json({ text: await today.suggestCompanyCriteria() });
   }));
   // ---------- Outreach flows: two LinkedIn messages per person, approved by the user ----------
   app.get('/api/v3/flows', wrap(async (req, res) => {

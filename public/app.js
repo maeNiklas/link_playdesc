@@ -575,7 +575,13 @@ function mdToHtml(md) {
   closeList();
   return out.join('');
 }
+const crit = { text: null };
+async function loadCompanyCriteria() {
+  try { crit.text = (await api('/v3/company-criteria')).text || ''; } catch { crit.text = crit.text || ''; }
+  return crit.text;
+}
 async function loadContext() {
+  loadCompanyCriteria().then((t) => { if (!$('#cx-crit-text').matches(':focus')) $('#cx-crit-text').value = t; });
   try {
     const { docs } = await api('/v2/context');
     renderContext(docs);
@@ -629,6 +635,29 @@ function renderContext(docs) {
   }
 }
 $('#cx-new').addEventListener('click', async () => { cx.editing = 'new'; renderContext((await api('/v2/context')).docs); $('#cx-name')?.focus(); });
+$('#cx-crit').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = $('#cx-crit-save');
+  btn.disabled = true;
+  try {
+    crit.text = (await api('/v3/company-criteria', { method: 'PUT', body: { text: $('#cx-crit-text').value } })).text;
+    $('#cx-crit-text').value = crit.text;
+    $('#cx-crit-status').textContent = crit.text ? `Saved · ${crit.text.length.toLocaleString('en')} characters` : 'Saved – no criteria (searches cannot use them).';
+  } catch (err) { toast(err.message, true); }
+  btn.disabled = false;
+});
+$('#cx-crit-suggest').addEventListener('click', async () => {
+  const btn = $('#cx-crit-suggest');
+  if ($('#cx-crit-text').value.trim() && !confirm('Replace the current criteria with a new suggestion from your Context?')) return;
+  btn.disabled = true;
+  $('#cx-crit-status').textContent = 'The AI is reading your Context…';
+  try {
+    crit.text = (await api('/v3/company-criteria/suggest', { body: {} })).text;
+    $('#cx-crit-text').value = crit.text;
+    $('#cx-crit-status').textContent = 'Suggested and saved – edit it if anything is off.';
+  } catch (err) { $('#cx-crit-status').textContent = ''; toast(err.message, true); }
+  btn.disabled = false;
+});
 $('#cx-site').addEventListener('submit', async (e) => {
   e.preventDefault();
   const btn = $('#cx-site-go');
@@ -1055,6 +1084,31 @@ $$('[data-v3-nav]').forEach((b) => b.addEventListener('click', () => {
   if (key.startsWith('task-')) return openV3Task(key.slice(5));
   showV3Page(key);
 }));
+function critKey(task) { return 'pd_crit_' + task; }
+function critWanted(task) {
+  try { const v = localStorage.getItem(critKey(task)); return v === null ? true : v === '1'; } catch { return true; }
+}
+async function showCompanyCriteria(task) {
+  const box = $('#v3-crit');
+  const text = crit.text === null ? await loadCompanyCriteria() : crit.text;
+  if (v3.task !== task) return;
+  const has = !!text.trim();
+  const admin = state.me.role === 'admin';
+  box.hidden = !has && !admin;
+  $('#v3-crit-on').disabled = !has;
+  $('#v3-crit-on').checked = has && critWanted(task);
+  const first = text.split('\n').map((l) => l.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
+  $('#v3-crit-info').innerHTML = has
+    ? `<span title="${esc(text)}">${esc(first.slice(0, 2).join(' · ').slice(0, 140))}${first.length > 2 ? ` · +${first.length - 2} more` : ''}</span>${admin ? ' · <a href="#" data-v3-go="context">Edit</a>' : ''}`
+    : 'No company criteria yet. <a href="#" data-v3-go="context">Add them under Context</a>.';
+  bindV3Links();
+}
+function useCompanyCriteria() { return !$('#v3-crit').hidden && !$('#v3-crit-on').disabled && $('#v3-crit-on').checked; }
+$('#v3-crit-on').addEventListener('change', () => {
+  try { localStorage.setItem(critKey(v3.task), $('#v3-crit-on').checked ? '1' : '0'); } catch { /* ignoreras */ }
+  const d = v3.data;
+  if (d && d.list && !!d.list.company_criteria !== $('#v3-crit-on').checked) toast(v3.task === 'discover' || v3.task === 'engaged' ? 'Run the search again to apply this.' : 'Click “Make a new list” to apply this.');
+});
 async function openV3Task(task) {
   v3.task = task; v3.data = null;
   try { sessionStorage.setItem('pd_v3task', task); } catch { /* ignoreras */ }
@@ -1067,6 +1121,7 @@ async function openV3Task(task) {
   showV3Level(task);
   showDiscover(task);
   showEngaged(task);
+  showCompanyCriteria(task);
   window.scrollTo(0, 0);
   try {
     const d = await api('/v3/today?source=' + task);
@@ -1105,7 +1160,7 @@ async function buildV3List({ scan = false } = {}) {
       if (v3.task !== task) return;
       $('#v3-list').innerHTML = '<div class="v3-thinking"><span class="spinner"></span><div><strong>Picking the people most worth your time…</strong><div class="muted small">The AI reads what each person did and writes why it matters to you.</div></div></div>';
     }
-    const d = await api('/v3/today/build', { body: { source: task, prompt: task === 'discover' ? discoverPrompt() : undefined } });
+    const d = await api('/v3/today/build', { body: { source: task, prompt: task === 'discover' ? discoverPrompt() : undefined, companyCriteria: useCompanyCriteria() } });
     if (task === 'discover') showDiscoverUsed(d.criteria);
     if (v3.task === task) { v3.data = d; renderV3(); $('#v3-notice').innerHTML = scoringNotice(d.scoring); }
   } catch (err) {
@@ -1129,7 +1184,7 @@ function renderV3() {
   const todo = items.filter((i) => !i.draft && !i.sent);
   setV3Step(!items.length ? 1 : todo.length === items.length ? 1 : drafts ? 3 : sent === items.length ? 3 : 2);
   $('#v3-sub').textContent = items.length
-    ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} ${d.list.source === 'discover' ? 'found on LinkedIn' : d.list.source === 'engaged' ? 'engaged in your topics' : 'with signals'} · made ${fmtDateTime(d.list.created_at)}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
+    ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} ${d.list.source === 'discover' ? 'found on LinkedIn' : d.list.source === 'engaged' ? 'engaged in your topics' : 'with signals'} · made ${fmtDateTime(d.list.created_at)}${d.list.company_criteria ? ' · filtered by your company criteria' : ''}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
     : `Made ${fmtDateTime(d.list.created_at)}`;
   $('#v3-bulk').hidden = !todo.length;
   $('#v3-write-all').textContent = `Write messages to ${todo.length === items.length ? 'all' : 'the remaining'} ${todo.length}`;

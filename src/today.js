@@ -80,6 +80,8 @@ const PROMPT_CRITERIA_SCHEMA = {
 };
 const PROMPT_SCHEMA = { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'], additionalProperties: false };
 const DISCOVER_PROMPT_MAX = 2000;
+const COMPANY_CRITERIA_MAX = 4000; // what makes a company relevant to talk to (under Context)
+const COMPANY_CRITERIA_SCHEMA = { type: 'object', properties: { criteria: { type: 'string' } }, required: ['criteria'], additionalProperties: false };
 // Test mode: reads titles, places and network from the prompt with simple patterns.
 const MOCK_TITLES = ['Head of Sales', 'Sales Director', 'CEO', 'CFO', 'CTO', 'COO', 'CMO', 'Marketing Director', 'VD', 'Founder'];
 const MOCK_PLACES = ['Sweden', 'Norway', 'Denmark', 'Finland', 'Stockholm', 'Gothenburg', 'Malmö', 'Sverige'];
@@ -309,6 +311,46 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     });
     return saveCriteria({ ...r.data, network: (await getCriteria())?.network });
   }
+  // ---------- Company criteria: what makes a company relevant to talk to ----------
+  async function getCompanyCriteria() {
+    const row = await db.get("SELECT value FROM settings WHERE key = 'company_criteria'");
+    return row?.value || '';
+  }
+  async function saveCompanyCriteria(text) {
+    const t = String(text || '').replace(/\r/g, '').trim();
+    if (t.length > COMPANY_CRITERIA_MAX) throw httpError(400, `The company criteria are too long (max ${COMPANY_CRITERIA_MAX.toLocaleString('en')} characters).`);
+    await db.run(`INSERT INTO settings (key, value) VALUES ('company_criteria', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [t]);
+    return t;
+  }
+  /** The AI reads the Context and writes a first version of the company criteria, for the user to edit. */
+  async function suggestCompanyCriteria() {
+    const context = await contextText();
+    if (!context) throw httpError(400, 'Add a Context document first – the criteria are written from what you sell and to whom.');
+    const cfg = await ai.config();
+    const r = await ai.generateJSON({
+      system: [
+        'You help a B2B company decide which companies are worth talking to. From the company\'s context documents, write the criteria a company must meet to be relevant.',
+        'Write a short list, one criterion per line starting with "- ": industry or type of business, size (employees or revenue, if the context says), geography, business model, signs that they have the problem the company solves, and companies to leave out (competitors, too small, wrong sector). Only what the context supports; be concrete.',
+        'Plain text, no headings, at most 12 lines.',
+        languageInstruction(cfg.language),
+        '',
+        '<context>', context, '</context>',
+      ].join('\n'),
+      prompt: 'Write the company criteria.',
+      schema: COMPANY_CRITERIA_SCHEMA, name: 'company_criteria',
+      mockResult: () => ({ criteria: '- B2B companies in the Nordics\n- 20–500 employees\n- Has a sales team that sells to other companies\n- Not consultancies selling the same thing' }),
+    });
+    return saveCompanyCriteria(String(r.data.criteria || '').slice(0, COMPANY_CRITERIA_MAX));
+  }
+  /** The block added to the AI instructions when a search uses the company criteria. */
+  function companyCriteriaRule(text) {
+    return [
+      'The user has set criteria for which companies are relevant to talk to. Apply them strictly: only pick people who work at a company that meets the criteria, judged from their headline, company and signals.',
+      'Leave out people whose company clearly does not meet them. If you cannot tell, pick them only if everything else fits well, give them a lower priority and say in "why" what is unknown. In "why", say which criteria the company meets.',
+      '<company_criteria>', text, '</company_criteria>',
+    ].join('\n');
+  }
+
   // ---------- Find new people from a search prompt (written by the AI from the Context, edited by the user) ----------
   async function getPrompt() {
     const row = await db.get("SELECT value FROM settings WHERE key = 'discover_prompt'");
@@ -340,7 +382,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return savePrompt(r.data.prompt);
   }
   /** Turns the user's search request into LinkedIn search criteria. */
-  async function criteriaFromPrompt(text) {
+  async function criteriaFromPrompt(text, { companyCriteria = '' } = {}) {
     const t = String(text || '').trim();
     if (!t) throw httpError(400, 'Write who you want to find first.');
     const r = await ai.generateJSON({
@@ -351,9 +393,11 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         'industries: 0–3 LinkedIn industries. locations: 0–2 countries or cities.',
         'network: "S" for 2nd-degree connections (default), "O" for 3rd-degree and beyond, "SO" for everyone not connected yet.',
         'explanation: one sentence on how you read the request.',
+        companyCriteria ? 'The user also wants only companies that meet the company criteria below: use them to choose industries, locations and keywords where the request leaves them open (never against the request).' : null,
+        companyCriteria ? `<company_criteria>\n${companyCriteria}\n</company_criteria>` : null,
         '',
         '<context>', (await contextText()) || '(No context documents.)', '</context>',
-      ].join('\n'),
+      ].filter((l) => l !== null).join('\n'),
       prompt: `Request:\n${t}`,
       schema: PROMPT_CRITERIA_SCHEMA, name: 'prospect_search',
       mockResult: () => mockCriteriaFromPrompt(t),
@@ -522,15 +566,17 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
   }
 
   // ---------- Build a list ----------
-  async function build({ source = 'all', user, criteria, prompt: searchPrompt }) {
+  async function build({ source = 'all', user, criteria, prompt: searchPrompt, companyCriteria: useCompanyCriteria = false }) {
     if (!SOURCES.includes(source)) throw httpError(400, 'Unknown list type.');
+    const companyCriteria = useCompanyCriteria ? await getCompanyCriteria() : '';
+    if (useCompanyCriteria && !companyCriteria) throw httpError(400, 'There are no company criteria yet. Add them under Context, or turn off “Use company criteria”.');
     let candidates;
     let request = null;
     let usedCriteria = null;
     if (source === 'discover') {
       if (searchPrompt !== undefined && searchPrompt !== null) {
         request = await savePrompt(searchPrompt);
-        usedCriteria = await saveCriteria(await criteriaFromPrompt(request));
+        usedCriteria = await saveCriteria(await criteriaFromPrompt(request, { companyCriteria }));
       } else usedCriteria = criteria ? await saveCriteria(criteria) : (await getCriteria()) || await suggestCriteria();
       candidates = await searchCandidates(usedCriteria);
     } else candidates = await collect(source);
@@ -553,12 +599,13 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
           ? `For each pick give: priority (0–100); "did" – what the person actually did, concretely: which post (its subject and author), what they wrote or how they reacted, and when; at most ${ENGAGED_TEXT_MAX} characters; "why" – why this is relevant for the user and their company, tying the person's role and what they engaged in to what the company offers; at most ${ENGAGED_TEXT_MAX} characters; and "approach": a short suggestion for how to open the conversation.`
           : 'For each pick give: priority (0–100), "why" – one or two concrete sentences on why to contact them now, naming the actual signal – and "approach": a short suggestion for how to open the conversation.',
         'Base everything only on the information given; do not invent facts.',
+        companyCriteria ? companyCriteriaRule(companyCriteria) : null,
         languageInstruction(cfg.language),
         '',
         '<context>',
         context || '(No context documents have been added yet.)',
         '</context>',
-      ].join('\n');
+      ].filter((l) => l !== null).join('\n');
       const prompt = [
         'Candidates:',
         ...candidates.map((c, i) => [
@@ -597,8 +644,8 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       picks.sort((a, b) => b.priority - a.priority);
     } else picks = [];
 
-    const list = await db.get('INSERT INTO today_lists (source, created_by, candidate_count, provider) VALUES ($1, $2, $3, $4) RETURNING *',
-      [source, user || '', candidates.length, provider]);
+    const list = await db.get('INSERT INTO today_lists (source, created_by, candidate_count, provider, company_criteria) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [source, user || '', candidates.length, provider, !!companyCriteria]);
     for (const [i, p] of picks.entries()) {
       const { c } = p;
       await db.run(`INSERT INTO today_items (list_id, rank, person_key, name, headline, picture, company, profile_url, priority, why, approach, signals, did)
@@ -1097,7 +1144,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
+  return { build, latest, get, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getCompanyCriteria, saveCompanyCriteria, suggestCompanyCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;
