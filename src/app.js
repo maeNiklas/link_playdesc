@@ -700,21 +700,29 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   }));
 
   // ---------- Version 3: "Who should I work on today?" (all logged-in users) ----------
+  /** Adds each person's outreach flow (if any) and the flows that can be started from a list. */
+  async function withFlows(flows, data) {
+    const d = data || { list: null, items: [] };
+    const byKey = await flows.forKeys((d.items || []).map((i) => i.key));
+    for (const it of d.items || []) it.flow = byKey[it.key] || null;
+    const all = await flows.list();
+    return { ...d, flows: all.map((f) => ({ id: f.id, name: f.name, sender_account_id: f.sender_account_id, sender_account_name: f.sender_account_name, followup_days: f.followup_days })) };
+  }
   app.get('/api/v3/today', wrap(async (req, res) => {
-    const { today, connections } = await getCtx(req.tenantId);
+    const { today, connections, flows } = await getCtx(req.tenantId);
     const source = String(req.query.source || 'all');
     const [data, accounts] = await Promise.all([req.query.list ? today.get(toId(req.query.list)) : today.latest(source), connections.linkedinAccounts().catch(() => [])]);
-    res.json({ ...(data || { list: null, items: [] }), accounts });
+    res.json({ ...(await withFlows(flows, data)), accounts });
   }));
   app.post('/api/v3/today/build', wrap(async (req, res) => {
-    const { today, connections, prospects, viewers } = await getCtx(req.tenantId);
+    const { today, connections, prospects, viewers, flows } = await getCtx(req.tenantId);
     const source = String((req.body || {}).source || 'all');
     // First judge everything new against the Context, so the list is built on up-to-date scores.
     const scoring = await scoreBeforeBuild({ source, prospects, viewers, timeBudgetMs: 30000 });
     const b = req.body || {};
     const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined });
     if (source === 'discover') data.criteria = await today.getCriteria();
-    res.json({ ...data, scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
+    res.json({ ...(await withFlows(flows, data)), scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
   }));
   // ---------- Outreach flows: two LinkedIn messages per person, approved by the user ----------
   app.get('/api/v3/flows', wrap(async (req, res) => {
@@ -765,6 +773,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { flows } = await getCtx(req.tenantId);
     const b = req.body || {};
     res.json({ person: await flows.approve(toId(req.params.id), toId(req.params.pid), { message1: b.message1, message2: b.message2, user: req.user }) });
+  }));
+  // Start a flow for one person on a list (Work on today, Profile viewers, Activity, Find new people, Engaged now).
+  app.post('/api/v3/flows/:id/from-item', wrap(async (req, res) => {
+    const { flows, db } = await getCtx(req.tenantId);
+    const it = await db.get('SELECT * FROM today_items WHERE id = $1', [toId((req.body || {}).itemId)]);
+    if (!it) throw httpError(404, 'The person is not on the list.');
+    const person = await flows.addFromList(toId(req.params.id), { key: it.person_key, name: it.name, headline: it.headline, picture: it.picture, profileUrl: it.profile_url });
+    res.json({ person: { ...person, flow_id: toId(req.params.id) } });
   }));
   app.post('/api/v3/flows/:id/send', wrap(async (req, res) => {
     const { flows } = await getCtx(req.tenantId);

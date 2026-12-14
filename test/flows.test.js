@@ -117,3 +117,55 @@ test('outreach flows: pick connections, two messages from the earlier conversati
     assert.equal((await call(`/api/v3/flows/${id}`, { cookie })).status, 404);
   } finally { server.close(); }
 });
+
+test('outreach flows from a list: only for people connected to the flow sender, suggestion shown on the card, approve sends', async () => {
+  const { server, call, login, getCtx } = await startServer();
+  try {
+    const cookie = await login();
+    const ctx = await getCtx(1);
+    const accounts = (await call('/api/v3/flows', { cookie })).body.accounts;
+    const sender = accounts.find((a) => a.id === 'mock-account') || accounts[0];
+    const KARL = 'https://www.linkedin.com/in/karl-connected';
+    const NORA = 'https://www.linkedin.com/in/nora-stranger';
+    await ctx.db.run('INSERT INTO linkedin_connections (account_id, account_name, profile_url, name, job_title) VALUES ($1, $2, $3, $4, $5)', [sender.id, sender.name, KARL, 'Karl Connected', 'CEO']);
+    const list = await ctx.db.get("INSERT INTO today_lists (source, created_by, candidate_count) VALUES ('engaged', 'Niklas', 2) RETURNING id");
+    for (const [i, [u, n]] of [[KARL, 'Karl Connected'], [NORA, 'Nora Stranger']].entries()) {
+      await ctx.db.run(`INSERT INTO today_items (list_id, rank, person_key, name, headline, profile_url, priority, why, signals) VALUES ($1, $2, $3, $4, 'CEO', $3, 80, 'Fits', '[]')`, [list.id, i + 1, u, n]);
+    }
+    const flow = (await call('/api/v3/flows', { cookie, body: { name: 'Warm', senderAccountId: sender.id, followupDays: 3 } })).body.flow;
+
+    let d = (await call(`/api/v3/today?source=engaged&list=${list.id}`, { cookie })).body;
+    assert.deepEqual(d.flows.map((f) => f.name), ['Warm']);
+    const karl = d.items.find((i) => i.name === 'Karl Connected');
+    const nora = d.items.find((i) => i.name === 'Nora Stranger');
+    assert.equal(karl.flow, null);
+    assert.equal(karl.accounts.length, 1);
+    assert.equal(nora.accounts.length, 0);
+
+    // Not connected → refused.
+    const no = await call(`/api/v3/flows/${flow.id}/from-item`, { cookie, body: { itemId: nora.id } });
+    assert.equal(no.status, 400);
+    assert.match(no.body.error, /not connected/);
+
+    // Connected → added to the flow with a suggestion.
+    const yes = await call(`/api/v3/flows/${flow.id}/from-item`, { cookie, body: { itemId: karl.id } });
+    assert.equal(yes.status, 200, JSON.stringify(yes.body));
+    assert.equal(yes.body.person.status, 'drafted');
+    assert.ok(yes.body.person.message1 && yes.body.person.message2);
+
+    // The card now carries the flow; approving with edited text queues and sends message 1.
+    d = (await call(`/api/v3/today?source=engaged&list=${list.id}`, { cookie })).body;
+    const card = d.items.find((i) => i.name === 'Karl Connected').flow;
+    assert.equal(card.flow_name, 'Warm');
+    assert.equal(card.status, 'drafted');
+    const a = await call(`/api/v3/flows/${flow.id}/people/${card.id}/approve`, { cookie, body: { message1: 'Hi Karl, edited.', message2: 'Follow-up.' } });
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    const s = await call(`/api/v3/flows/${flow.id}/send`, { cookie, body: {} });
+    assert.equal(s.body.people[0].status, 'waiting');
+    assert.equal((await ctx.db.get("SELECT text FROM prospect_messages WHERE person_key = $1 AND status = 'sent'", [KARL])).text, 'Hi Karl, edited.');
+
+    // The same person can't be put in a second active flow.
+    const flow2 = (await call('/api/v3/flows', { cookie, body: { name: 'Other', senderAccountId: sender.id } })).body.flow;
+    assert.equal((await call(`/api/v3/flows/${flow2.id}/from-item`, { cookie, body: { itemId: karl.id } })).status, 409);
+  } finally { server.close(); }
+});

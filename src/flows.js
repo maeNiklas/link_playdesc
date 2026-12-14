@@ -72,20 +72,49 @@ function createFlowsService({ db, ai, today, prospects, schedule, contextText, l
     await db.run('DELETE FROM flows WHERE id = $1', [id]);
   }
 
+  const PERSON_SQL = `SELECT p.*, m1.status AS m1_status, m1.sent_at AS m1_sent_at, m1.scheduled_for AS m1_scheduled_for, m1.error AS m1_error,
+        m2.status AS m2_status, m2.sent_at AS m2_sent_at, m2.error AS m2_error
+      FROM flow_people p LEFT JOIN prospect_messages m1 ON m1.id = p.msg1_id LEFT JOIN prospect_messages m2 ON m2.id = p.msg2_id`;
   async function get(id) {
     const flow = await flowRow(id);
-    const rows = await db.all(`SELECT p.*, m1.status AS m1_status, m1.sent_at AS m1_sent_at, m1.scheduled_for AS m1_scheduled_for, m1.error AS m1_error,
-        m2.status AS m2_status, m2.sent_at AS m2_sent_at, m2.error AS m2_error
-      FROM flow_people p LEFT JOIN prospect_messages m1 ON m1.id = p.msg1_id LEFT JOIN prospect_messages m2 ON m2.id = p.msg2_id
-      WHERE p.flow_id = $1 ORDER BY p.id`, [id]);
-    const people = rows.map((r) => ({
+    const rows = await db.all(`${PERSON_SQL} WHERE p.flow_id = $1 ORDER BY p.id`, [id]);
+    return { flow, people: rows.map(publicPerson) };
+  }
+  /** For the lists (Work on today etc.): each person's latest flow, so the card can show it. */
+  async function forKeys(keys) {
+    const list = [...new Set((keys || []).filter(Boolean))];
+    if (!list.length) return {};
+    const rows = await db.all(`SELECT DISTINCT ON (p.person_key) x.*, f.name AS flow_name, f.followup_days FROM (${PERSON_SQL} WHERE p.person_key = ANY($1::text[])) x
+      JOIN flow_people p ON p.id = x.id JOIN flows f ON f.id = x.flow_id ORDER BY p.person_key, x.id DESC`, [list]);
+    return Object.fromEntries(rows.map((r) => [r.person_key, { ...publicPerson(r), flow_id: r.flow_id, flow_name: r.flow_name, followup_days: r.followup_days }]));
+  }
+  /** Who a person is connected to among the given flows' senders (only connected people can get flow messages). */
+  async function isConnected(flow, key) {
+    return !!(await db.get(`SELECT 1 FROM linkedin_connections WHERE profile_url = $1 AND (account_id = $2 OR lower(account_name) = lower($3)) LIMIT 1`,
+      [key, flow.sender_account_id, flow.sender_account_name || '']));
+  }
+  /** Adds one person from a list (Work on today, Engaged now …) to a flow and writes the suggestion. */
+  async function addFromList(id, { key, name, headline, picture, profileUrl }) {
+    const flow = await flowRow(id);
+    if (!key) throw httpError(400, 'The person has no LinkedIn profile.');
+    if (!(await isConnected(flow, key))) throw httpError(400, `${name || 'This person'} is not connected to ${flow.sender_account_name}. Outreach flows can only be started for people the sender is already connected to.`);
+    const active = await db.get(`SELECT p.id, f.name FROM flow_people p JOIN flows f ON f.id = p.flow_id
+      WHERE p.person_key = $1 AND p.flow_id <> $2 AND p.status NOT IN ('done', 'replied')`, [key, id]);
+    if (active) throw httpError(409, `${name || 'This person'} is already in the flow “${active.name}”.`);
+    await db.run(`INSERT INTO flow_people (flow_id, person_key, name, headline, picture, profile_url) VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (flow_id, person_key) DO NOTHING`, [id, key, clip(name, 200), clip(headline, 300), picture || '', profileUrl || key]);
+    const p = await db.get('SELECT * FROM flow_people WHERE flow_id = $1 AND person_key = $2', [id, key]);
+    if (['new', 'failed'].includes(p.status) || (p.status === 'drafted' && !p.message1)) return generate(id, p.id);
+    return (await get(id)).people.find((x) => x.id === p.id);
+  }
+  function publicPerson(r) {
+    return ({
       id: r.id, key: r.person_key, name: r.name, headline: r.headline, picture: r.picture, profile_url: r.profile_url,
       status: r.status, message1: r.message1, message2: r.message2, history_note: r.history_note, provider: r.provider, error: r.error || r.m1_error || r.m2_error || null,
       msg1: r.msg1_id ? { status: r.m1_status, sent_at: r.m1_sent_at, scheduled_for: r.m1_scheduled_for } : null,
       msg2: r.msg2_id ? { status: r.m2_status, sent_at: r.m2_sent_at } : null,
       step2_due_at: r.step2_due_at, approved_at: r.approved_at,
-    }));
-    return { flow, people };
+    });
   }
 
   // ---------- Picking people ----------
@@ -338,7 +367,7 @@ function createFlowsService({ db, ai, today, prospects, schedule, contextText, l
     return { sent, moved };
   }
 
-  return { list, create, update, remove, get, candidates, addPeople, removePerson, generate, savePerson, approve, tick, sendNow, replyCheck };
+  return { list, create, update, remove, get, candidates, addPeople, removePerson, generate, savePerson, approve, tick, sendNow, replyCheck, forKeys, addFromList };
 }
 
 module.exports = { createFlowsService };

@@ -1189,7 +1189,8 @@ function v3Card(it, accounts) {
     <details class="v3-signals"><summary>${it.signals.length} ${it.signals.length === 1 ? 'signal' : 'signals'}</summary><ul>${signals}</ul></details>
     ${researchBlock(it)}
     ${draft}${sent}
-    ${dr || it.sent ? '' : `<div class="pr-actions">${senderSelect}<button class="small primary" data-v3-gen="${it.id}">${isConnected ? 'Write message' : 'Write connection request'}</button><button class="small ghost" data-v3-dismiss="${it.id}" title="Remove from the list for 30 days">Not now</button></div>`}
+    ${v3FlowBlock(it)}
+    ${dr || it.sent || flowActive(it) ? '' : `<div class="pr-actions">${senderSelect}<button class="small primary" data-v3-gen="${it.id}">${isConnected ? 'Write message' : 'Write connection request'}</button><button class="small ghost" data-v3-dismiss="${it.id}" title="Remove from the list for 30 days">Not now</button></div>`}
   </article>`;
 }
 function fmtDate(s) { const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }
@@ -1282,6 +1283,85 @@ function pollResearch(itemId, researchId) {
   };
   setTimeout(tick, 5000);
 }
+// ---------------- Starting an outreach flow from a list card (only for people the flow's sender is connected to) ----------------
+const flowActive = (it) => !!(it.flow && !['done', 'replied'].includes(it.flow.status));
+/** Flows whose sending account the person is connected to. */
+function flowsFor(it) {
+  const ids = new Set(it.accounts.map((a) => a.id));
+  const names = new Set(it.accounts.map((a) => String(a.name || '').toLowerCase()));
+  return (v3.data?.flows || []).filter((f) => ids.has(f.sender_account_id) || names.has(String(f.sender_account_name || '').toLowerCase()));
+}
+function v3FlowBlock(it) {
+  const p = it.flow;
+  if (!p) {
+    if (it.draft || it.sent || !it.accounts.length) return `<div id="v3-flow-${it.id}"></div>`;
+    const fs = flowsFor(it);
+    if (!fs.length) return `<div id="v3-flow-${it.id}"></div>`;
+    return `<div id="v3-flow-${it.id}" class="v3-flow-start"><select data-v3-flow-start="${it.id}" aria-label="Start an outreach flow"><option value="">▶ Start outreach flow…</option>${fs.map((f) => `<option value="${f.id}">${esc(f.name)} – from ${esc(f.sender_account_name)}</option>`).join('')}</select></div>`;
+  }
+  const ed = flEditable(p);
+  const status = (FL_STATUS[p.status] || FL_STATUS.new)(p);
+  const box = (n, text, label, rows) => (ed
+    ? `<label class="fl-msg"><span class="v3-label">${label}</span><textarea rows="${rows}" data-v3-flow-text="${it.id}" data-n="${n}" maxlength="1900">${esc(text || '')}</textarea></label>`
+    : `<div class="fl-msg"><span class="v3-label">${label}</span><div class="txt">${text ? esc(text) : '<span class="muted">– no message 2 –</span>'}</div></div>`);
+  return `<div id="v3-flow-${it.id}" class="v3-flow">
+    <div class="v3-flow-head"><span class="v3-label">Outreach flow · ${esc(p.flow_name || '')}</span>${status}</div>
+    ${p.history_note ? `<div class="v3-history-note">🗂 ${esc(p.history_note)}</div>` : ''}
+    ${p.message1 || !ed ? `${box(1, p.message1, 'Message 1', 5)}${box(2, p.message2, `Message 2 – after ${p.followup_days || '?'} days, only if no reply${ed ? ' (leave empty for none)' : ''}`, 3)}` : ''}
+    ${ed ? `<div class="pr-actions">${p.message1 ? `<button class="small primary" data-v3-flow-approve="${it.id}">Approve &amp; send</button>` : ''}<button class="small${p.message1 ? '' : ' primary'}" data-v3-flow-gen="${it.id}">${p.message1 ? 'Write again' : 'Write suggestion'}</button><button class="small ghost" data-v3-flow-drop="${it.id}">Take out of the flow</button></div>` : ''}
+  </div>`;
+}
+function v3FlowUpdate(it, person) {
+  it.flow = person ? { ...(it.flow || {}), ...person } : null;
+  // Unsaved edits in other flow boxes are kept when the list is redrawn.
+  for (const x of v3.data?.items || []) {
+    if (x === it || !x.flow) continue;
+    const t = $$(`[data-v3-flow-text="${x.id}"]`);
+    for (const el of t) x.flow[el.dataset.n === '1' ? 'message1' : 'message2'] = el.value;
+  }
+  renderV3();
+}
+function bindV3Flows() {
+  const itemOf = (el, attr) => v3.data?.items.find((i) => i.id === Number(el.dataset[attr]));
+  const once = (el) => { if (el.dataset.bound) return false; el.dataset.bound = '1'; return true; };
+  $$('[data-v3-flow-start]').forEach((sel) => { if (!once(sel)) return; sel.addEventListener('change', async () => {
+    const it = itemOf(sel, 'v3FlowStart');
+    const flowId = Number(sel.value);
+    if (!it || !flowId) return;
+    const f = v3.data.flows.find((x) => x.id === flowId);
+    sel.outerHTML = `<div class="v3-thinking small"><span class="spinner"></span> Reading your conversation with ${esc(String(it.name || '').split(' ')[0])} and writing the messages for “${esc(f?.name || '')}”…</div>`;
+    try {
+      const { person } = await api(`/v3/flows/${flowId}/from-item`, { body: { itemId: it.id } });
+      v3FlowUpdate(it, { ...person, flow_id: flowId, flow_name: f?.name, followup_days: f?.followup_days });
+    } catch (err) { toast(err.message, true); v3FlowUpdate(it, null); }
+  }); });
+  const texts = (id) => {
+    const t = $$(`[data-v3-flow-text="${id}"]`);
+    return { message1: t.find((x) => x.dataset.n === '1')?.value ?? '', message2: t.find((x) => x.dataset.n === '2')?.value ?? '' };
+  };
+  $$('[data-v3-flow-approve]').forEach((b) => { if (!once(b)) return; b.addEventListener('click', async () => {
+    const it = itemOf(b, 'v3FlowApprove');
+    b.disabled = true; b.textContent = 'Sending…';
+    try {
+      const { person } = await api(`/v3/flows/${it.flow.flow_id}/people/${it.flow.id}/approve`, { body: texts(it.id) });
+      v3FlowUpdate(it, person);
+      const d = await api(`/v3/flows/${it.flow.flow_id}/send`, { body: {} });
+      const now = d.people.find((x) => x.id === it.flow.id);
+      if (now) v3FlowUpdate(it, now);
+      if (d.sent && !d.sent.open) toast('Outside the sending schedule – message 1 goes out when it opens.');
+    } catch (err) { toast(err.message, true); b.disabled = false; b.textContent = 'Approve & send'; }
+  }); });
+  $$('[data-v3-flow-gen]').forEach((b) => { if (!once(b)) return; b.addEventListener('click', async () => {
+    const it = itemOf(b, 'v3FlowGen');
+    if (it.flow.message1 && !confirm('Replace both messages with a new suggestion?')) return;
+    b.disabled = true; b.textContent = 'Writing…';
+    try { v3FlowUpdate(it, (await api(`/v3/flows/${it.flow.flow_id}/people/${it.flow.id}/generate`, { body: {} })).person); } catch (err) { toast(err.message, true); b.disabled = false; }
+  }); });
+  $$('[data-v3-flow-drop]').forEach((b) => { if (!once(b)) return; b.addEventListener('click', async () => {
+    const it = itemOf(b, 'v3FlowDrop');
+    try { await api(`/v3/flows/${it.flow.flow_id}/people/${it.flow.id}`, { method: 'DELETE' }); v3FlowUpdate(it, null); } catch (err) { toast(err.message, true); }
+  }); });
+}
 function bindV3Links() {
   $$('[data-v3-go]').forEach((a) => { if (a.dataset.bound) return; a.dataset.bound = '1'; a.addEventListener('click', (e) => { e.preventDefault(); showV3Page(a.dataset.v3Go); }); });
 }
@@ -1297,6 +1377,7 @@ async function reloadV3() {
 }
 function bindV3Events() {
   bindV3Links();
+  bindV3Flows();
   $$('[data-v3-sender]').forEach((s) => s.addEventListener('change', () => { v3.open[s.dataset.v3Sender] = s.value; renderV3(); }));
   bindResearch();
   for (const it of v3.data?.items || []) if (it.research?.status === 'running') pollResearch(it.id, it.research.id);
