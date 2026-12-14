@@ -180,23 +180,12 @@
           <div class="v3-discover-head">
             <div>
               <strong>Who to search for</strong>
-              <p class="muted small" id="v3-discover-why">Suggested by the AI from your Context – change anything you like.</p>
+              <p class="muted small" id="v3-discover-why">Written by the AI from your Context. Change it in your own words – who, what kind of companies, where – before you search.</p>
             </div>
-            <button type="button" class="small" id="v3-discover-suggest">Suggest from Context</button>
+            <button type="button" class="small" id="v3-discover-suggest">Write again from Context</button>
           </div>
-          <div class="v3-discover-grid">
-            <label>Job titles <span class="muted small">comma separated</span><input name="titles" placeholder="Head of Sales, CEO"></label>
-            <label>Keywords in profile <span class="muted small">optional</span><input name="keywords" placeholder="SaaS"></label>
-            <label>Industry <span class="muted small">optional</span><input name="industries" placeholder="Software Development"></label>
-            <label>Location <span class="muted small">optional</span><input name="locations" placeholder="Sweden"></label>
-            <label>Network
-              <select name="network">
-                <option value="S">2nd-degree connections (people your contacts know)</option>
-                <option value="O">3rd-degree and beyond</option>
-                <option value="SO">Everyone not connected yet</option>
-              </select>
-            </label>
-          </div>
+          <textarea name="prompt" id="v3-discover-prompt" rows="5" maxlength="2000" placeholder="E.g. Find Heads of Sales and CEOs at B2B software companies in Sweden with 20–200 employees. Search among 2nd-degree connections."></textarea>
+          <p class="muted small" id="v3-discover-used" hidden></p>
           <div class="row"><button type="submit" class="primary" id="v3-discover-go">Search LinkedIn</button><span class="muted small">Searches from your LinkedIn account. People you're already connected to or wrote to recently are left out.</span></div>
         </form>
         <div id="v3-notice" class="notice"></div>

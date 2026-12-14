@@ -106,3 +106,30 @@ test('find new people: criteria from the Context, LinkedIn search, already-conne
     assert.equal((await call('/api/v3/today/build', { cookie, body: { source: 'discover', criteria: { titles: [] } } })).status, 400);
   } finally { server.close(); }
 });
+
+test('find new people from a search prompt: written from the Context, edited, read into a LinkedIn search', async () => {
+  const { server, call, login } = await startServer();
+  try {
+    const cookie = await login();
+    assert.equal((await call('/api/v3/discover/prompt/suggest', { cookie, body: {} })).status, 400); // no Context yet
+    await call('/api/v2/context', { cookie, body: { name: 'Offer', content: 'We sell sales analytics to B2B SaaS companies in Sweden.' } });
+    const s = await call('/api/v3/discover/prompt/suggest', { cookie, body: {} });
+    assert.equal(s.status, 200, JSON.stringify(s.body));
+    assert.match(s.body.prompt, /^Find /);
+    assert.equal((await call('/api/v3/discover/criteria', { cookie })).body.prompt, s.body.prompt);
+
+    // The user edits the text; the search follows it.
+    const prompt = 'Find CFOs and Heads of Sales in Sweden. Search everyone not connected yet.';
+    const b = await call('/api/v3/today/build', { cookie, body: { source: 'discover', prompt } });
+    assert.equal(b.status, 200, JSON.stringify(b.body));
+    assert.deepEqual(b.body.criteria.titles, ['CFO']);
+    assert.deepEqual(b.body.criteria.locations, ['Sweden']);
+    assert.equal(b.body.criteria.network, 'SO');
+    assert.ok(b.body.items.some((i) => i.profile_url === 'https://www.linkedin.com/in/anna-cfo'));
+    const saved = (await call('/api/v3/discover/criteria', { cookie })).body;
+    assert.equal(saved.prompt, prompt);
+    assert.equal(saved.criteria.network, 'SO');
+    // An empty prompt → clear error.
+    assert.equal((await call('/api/v3/today/build', { cookie, body: { source: 'discover', prompt: '  ' } })).status, 400);
+  } finally { server.close(); }
+});

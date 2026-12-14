@@ -25,6 +25,27 @@ const CRITERIA_SCHEMA = {
   required: ['titles', 'keywords', 'industries', 'locations', 'explanation'],
   additionalProperties: false,
 };
+const PROMPT_CRITERIA_SCHEMA = {
+  type: 'object',
+  properties: { ...CRITERIA_SCHEMA.properties, network: { type: 'string', enum: ['S', 'O', 'SO'] } },
+  required: [...CRITERIA_SCHEMA.required, 'network'],
+  additionalProperties: false,
+};
+const PROMPT_SCHEMA = { type: 'object', properties: { prompt: { type: 'string' } }, required: ['prompt'], additionalProperties: false };
+const DISCOVER_PROMPT_MAX = 2000;
+// Test mode: reads titles, places and network from the prompt with simple patterns.
+const MOCK_TITLES = ['Head of Sales', 'Sales Director', 'CEO', 'CFO', 'CTO', 'COO', 'CMO', 'Marketing Director', 'VD', 'Founder'];
+const MOCK_PLACES = ['Sweden', 'Norway', 'Denmark', 'Finland', 'Stockholm', 'Gothenburg', 'Malmö', 'Sverige'];
+function mockCriteriaFromPrompt(text) {
+  const t = String(text || '');
+  const words = ` ${t.toLowerCase().replace(/[^a-z0-9åäö]+/g, ' ')} `;
+  const has = (w) => words.includes(` ${w.toLowerCase()} `) || words.includes(` ${w.toLowerCase()}s `);
+  const titles = MOCK_TITLES.filter(has);
+  return {
+    titles: titles.length ? titles : ['Head of Sales', 'CEO'], keywords: has('SaaS') ? ['SaaS'] : [], industries: has('software') ? ['Software Development'] : [],
+    locations: MOCK_PLACES.filter(has).slice(0, 2), network: /3rd|third|everyone|alla/i.test(t) ? 'SO' : 'S', explanation: 'Read from the search prompt (test mode).',
+  };
+}
 const listOf = (v, max, len = 80) => (Array.isArray(v) ? v : String(v || '').split(','))
   .map((x) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, len)).filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).slice(0, max);
 /** Cleans search criteria from the user or the AI. */
@@ -211,6 +232,58 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     });
     return saveCriteria({ ...r.data, network: (await getCriteria())?.network });
   }
+  // ---------- Find new people from a search prompt (written by the AI from the Context, edited by the user) ----------
+  async function getPrompt() {
+    const row = await db.get("SELECT value FROM settings WHERE key = 'discover_prompt'");
+    return row?.value || '';
+  }
+  async function savePrompt(text) {
+    const t = String(text || '').replace(/\r/g, '').trim().slice(0, DISCOVER_PROMPT_MAX);
+    await db.run(`INSERT INTO settings (key, value) VALUES ('discover_prompt', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [t]);
+    return t;
+  }
+  /** The AI reads the Context and writes a search request in plain words, for the user to edit. */
+  async function suggestPrompt() {
+    const context = await contextText();
+    if (!context) throw httpError(400, 'Add a Context first (your website or a document) – the search is based on who you sell to.');
+    const cfg = await ai.config();
+    const r = await ai.generateJSON({
+      system: [
+        'You help a B2B company find new prospects on LinkedIn. From the company\'s context documents, write a search request in plain words that the user can read and edit before the search runs.',
+        'Write 2–5 short sentences addressed as an instruction, e.g. "Find …". Say: which job titles or roles to look for (the people who buy, decide or strongly influence the purchase – as people write them on LinkedIn), which kinds of companies and industries, where (country or city, if the context says), any words that should be in their profiles, and whether to search 2nd-degree connections (people our contacts know – the default) or everyone not connected yet.',
+        'Be concrete and specific to this company. No lists, no headings, no quotes.',
+        languageInstruction(cfg.language),
+        '',
+        '<context>', context, '</context>',
+      ].join('\n'),
+      prompt: 'Write the search request.',
+      schema: PROMPT_SCHEMA, name: 'prospect_search_prompt',
+      mockResult: () => ({ prompt: 'Find Heads of Sales and CEOs at B2B software companies in Sweden. Search among 2nd-degree connections.' }),
+    });
+    return savePrompt(r.data.prompt);
+  }
+  /** Turns the user's search request into LinkedIn search criteria. */
+  async function criteriaFromPrompt(text) {
+    const t = String(text || '').trim();
+    if (!t) throw httpError(400, 'Write who you want to find first.');
+    const r = await ai.generateJSON({
+      system: [
+        'You turn a request for who to find on LinkedIn into LinkedIn people-search criteria. Follow the request exactly; use the company context only to fill in what the request leaves open.',
+        'titles: 1–6 job titles to search for, as people write them on LinkedIn (short, e.g. "Head of Sales", "CFO"; add the local-language variant if the request is about a non-English market).',
+        'keywords: 0–3 short words that must appear in the profiles (only if the request asks for them or they are essential).',
+        'industries: 0–3 LinkedIn industries. locations: 0–2 countries or cities.',
+        'network: "S" for 2nd-degree connections (default), "O" for 3rd-degree and beyond, "SO" for everyone not connected yet.',
+        'explanation: one sentence on how you read the request.',
+        '',
+        '<context>', (await contextText()) || '(No context documents.)', '</context>',
+      ].join('\n'),
+      prompt: `Request:\n${t}`,
+      schema: PROMPT_CRITERIA_SCHEMA, name: 'prospect_search',
+      mockResult: () => mockCriteriaFromPrompt(t),
+    });
+    return cleanCriteria(r.data);
+  }
+
   /** Runs LinkedIn searches from the main account and returns new people as candidates. */
   async function searchCandidates(criteria) {
     const c = cleanCriteria(criteria);
@@ -256,12 +329,17 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
   }
 
   // ---------- Build a list ----------
-  async function build({ source = 'all', user, criteria }) {
+  async function build({ source = 'all', user, criteria, prompt: searchPrompt }) {
     if (!SOURCES.includes(source)) throw httpError(400, 'Unknown list type.');
     let candidates;
+    let request = null;
+    let usedCriteria = null;
     if (source === 'discover') {
-      const c = criteria ? await saveCriteria(criteria) : (await getCriteria()) || await suggestCriteria();
-      candidates = await searchCandidates(c);
+      if (searchPrompt !== undefined && searchPrompt !== null) {
+        request = await savePrompt(searchPrompt);
+        usedCriteria = await saveCriteria(await criteriaFromPrompt(request));
+      } else usedCriteria = criteria ? await saveCriteria(criteria) : (await getCriteria()) || await suggestCriteria();
+      candidates = await searchCandidates(usedCriteria);
     } else candidates = await collect(source);
     const connected = await connectedAccounts(candidates.map((c) => c.key));
     let picks;
@@ -274,7 +352,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         'You are a sales assistant for a B2B company. Every day you pick the people the user should work on today on LinkedIn.',
         'You get the company\'s context documents (what it sells, to whom, how) and a list of candidates with every signal we have about them: their LinkedIn activity, visits to our profiles, new connections. Each signal may have an earlier AI relevance score (0–100).',
         source === 'discover'
-          ? `These candidates were found by a LinkedIn search and have no other signals. Pick the ${want} who best fit the ideal customer and buyer roles in the context, judged on their role, seniority and company (fewer if fewer genuinely fit – leave out anyone who does not fit). "why" must say what in their role or company fits.`
+          ? `These candidates were found by a LinkedIn search and have no other signals. Pick the ${want} who best fit ${request ? 'the user\'s search request (below) and ' : ''}the ideal customer and buyer roles in the context, judged on their role, seniority and company (fewer if fewer genuinely fit – leave out anyone who does not fit). "why" must say what in their role or company fits.${request ? `\n\nThe user's search request:\n${request}` : ''}`
           : `Pick the ${want} people most worth contacting today (fewer if fewer are genuinely worth it). Prefer: strong fit with the ideal customer and buyer roles in the context, fresh and specific signals, several signals on the same person, and people we are already connected to (easier to reach).`,
         'For each pick give: priority (0–100), "why" – one or two concrete sentences on why to contact them now, naming the actual signal – and "approach": a short suggestion for how to open the conversation.',
         'Base everything only on the information given; do not invent facts.',
@@ -816,7 +894,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, searchCandidates, SOURCES };
+  return { build, latest, get, dismiss, generate, collect, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;

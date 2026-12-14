@@ -707,13 +707,20 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const source = String((req.body || {}).source || 'all');
     // First judge everything new against the Context, so the list is built on up-to-date scores.
     const scoring = await scoreBeforeBuild({ source, prospects, viewers, timeBudgetMs: 30000 });
-    const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? (req.body || {}).criteria : undefined });
+    const b = req.body || {};
+    const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined });
+    if (source === 'discover') data.criteria = await today.getCriteria();
     res.json({ ...data, scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
   }));
   // Find new people: the LinkedIn search criteria (suggested by the AI from the Context, editable).
   app.get('/api/v3/discover/criteria', wrap(async (req, res) => {
     const { today } = await getCtx(req.tenantId);
-    res.json({ criteria: await today.getCriteria() });
+    res.json({ criteria: await today.getCriteria(), prompt: await today.getPrompt() });
+  }));
+  // The search request in plain words: written by the AI from the Context, edited by the user before the search.
+  app.post('/api/v3/discover/prompt/suggest', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json({ prompt: await today.suggestPrompt() });
   }));
   app.post('/api/v3/discover/criteria/suggest', wrap(async (req, res) => {
     const { today } = await getCtx(req.tenantId);

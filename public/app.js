@@ -1087,7 +1087,8 @@ async function buildV3List() {
     ? '<div class="v3-thinking"><span class="spinner"></span><div><strong>Searching LinkedIn…</strong><div class="muted small">We search for each job title, leave out people you already know, and the AI picks the ones who best fit your Context. This takes up to a minute.</div></div></div>'
     : `<div class="v3-thinking"><span class="spinner"></span><div><strong>Going through everything we know…</strong><div class="muted small">First the AI judges new activity and profile viewers against your Context, then it picks the people most worth your time. This takes up to a minute.</div></div></div>`;
   try {
-    const d = await api('/v3/today/build', { body: { source: task, criteria: task === 'discover' ? discoverCriteria() : undefined } });
+    const d = await api('/v3/today/build', { body: { source: task, prompt: task === 'discover' ? discoverPrompt() : undefined } });
+    if (task === 'discover') showDiscoverUsed(d.criteria);
     if (v3.task === task) { v3.data = d; renderV3(); $('#v3-notice').innerHTML = scoringNotice(d.scoring); }
   } catch (err) {
     if (v3.task === task) {
@@ -1340,34 +1341,39 @@ $$('[data-v3-task]').forEach((b) => b.addEventListener('click', () => openV3Task
 /** What the AI judged before the list was built – and what's still waiting. */
 // ---------------- Find new people (LinkedIn search from the Context) ----------------
 const joinList = (a) => (a || []).join(', ');
-function fillDiscover(c) {
-  const f = $('#v3-discover');
-  f.titles.value = joinList(c?.titles); f.keywords.value = joinList(c?.keywords);
-  f.industries.value = joinList(c?.industries); f.locations.value = joinList(c?.locations);
-  f.network.value = c?.network || 'S';
-  $('#v3-discover-why').textContent = c?.explanation || 'Suggested by the AI from your Context – change anything you like.';
+const NETWORK_TEXT = { S: '2nd-degree connections', O: '3rd-degree and beyond', SO: 'everyone not connected yet' };
+/** What the last search actually looked for (read from the prompt by the AI). */
+function showDiscoverUsed(c) {
+  const el = $('#v3-discover-used');
+  if (!c || (!c.titles?.length && !c.keywords?.length)) { el.hidden = true; return; }
+  el.textContent = `Last search: ${[joinList(c.titles), c.keywords?.length ? `profile words: ${joinList(c.keywords)}` : '', joinList(c.industries), joinList(c.locations), NETWORK_TEXT[c.network] || ''].filter(Boolean).join(' · ')}`;
+  el.hidden = false;
 }
-function discoverCriteria() {
-  const f = $('#v3-discover');
-  const split = (v) => v.split(',').map((x) => x.trim()).filter(Boolean);
-  return { titles: split(f.titles.value), keywords: split(f.keywords.value), industries: split(f.industries.value), locations: split(f.locations.value), network: f.network.value };
-}
+function discoverPrompt() { return $('#v3-discover-prompt').value.trim(); }
 async function suggestDiscover() {
   const btn = $('#v3-discover-suggest');
+  const ta = $('#v3-discover-prompt');
+  if (ta.value.trim() && !confirm('Replace your search text with a new one written from your Context?')) return;
   btn.disabled = true; btn.textContent = 'Reading your Context…';
-  try { fillDiscover((await api('/v3/discover/criteria/suggest', { body: {} })).criteria); } catch (err) { toast(err.message, true); }
-  btn.disabled = false; btn.textContent = 'Suggest from Context';
+  try { ta.value = (await api('/v3/discover/prompt/suggest', { body: {} })).prompt; } catch (err) { toast(err.message, true); }
+  btn.disabled = false; btn.textContent = 'Write again from Context';
 }
 async function showDiscover(task) {
   const f = $('#v3-discover');
   f.hidden = task !== 'discover';
   if (f.hidden) return;
   try {
-    const { criteria } = await api('/v3/discover/criteria');
-    if (criteria) fillDiscover(criteria); else { fillDiscover(null); suggestDiscover(); }
+    const { criteria, prompt } = await api('/v3/discover/criteria');
+    $('#v3-discover-prompt').value = prompt || '';
+    showDiscoverUsed(criteria);
+    if (!prompt) suggestDiscover();
   } catch (err) { toast(err.message, true); }
 }
-$('#v3-discover').addEventListener('submit', (e) => { e.preventDefault(); buildV3List(); });
+$('#v3-discover').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (!discoverPrompt()) { toast('Write who you want to find first.', true); $('#v3-discover-prompt').focus(); return; }
+  buildV3List();
+});
 $('#v3-discover-suggest').addEventListener('click', suggestDiscover);
 
 /** Explains an empty profile-viewer list from what was fetched and judged. */
