@@ -1832,7 +1832,7 @@ function showBilling() {
   const a = state.me.access || {};
   const admin = state.me.role === 'admin';
   $('#billing-title').textContent = a.subscriptionStatus === 'canceled' ? 'Your subscription has ended'
-    : a.subscriptionStatus === 'unpaid' || a.subscriptionStatus === 'incomplete_expired' ? 'The payment did not go through' : 'Time to start your subscription';
+    : a.subscriptionStatus === 'unpaid' || a.subscriptionStatus === 'incomplete_expired' ? 'The payment did not go through' : 'Supercharge your LinkedIn Sales Navigator';
   const lead = a.paidFrom ? `Your free period is over – the account is paid from ${esc(fmtDay(a.paidFrom))}.` : 'This account is paid by card.';
   $('#billing-body').innerHTML = !a.stripeReady
     ? `<p class="muted">${lead} Card payment isn't available right now – contact playdesc and we'll sort it out.</p>`
