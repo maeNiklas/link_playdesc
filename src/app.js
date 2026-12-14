@@ -712,6 +712,19 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     if (source === 'discover') data.criteria = await today.getCriteria();
     res.json({ ...data, scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
   }));
+  // Engaged now: the topics to search LinkedIn posts for, and the scan (run before the list is built).
+  app.get('/api/v3/engaged', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json(await today.engagedStatus());
+  }));
+  app.post('/api/v3/engaged/topics/suggest', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json({ topics: await today.suggestTopics() });
+  }));
+  app.post('/api/v3/engaged/scan', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json(await today.scanTopics({ topics: (req.body || {}).topics }));
+  }));
   // Find new people: the LinkedIn search criteria (suggested by the AI from the Context, editable).
   app.get('/api/v3/discover/criteria', wrap(async (req, res) => {
     const { today } = await getCtx(req.tenantId);

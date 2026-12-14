@@ -9,7 +9,54 @@ const { httpError } = require('./outreach');
 const { normalizeLinkedinUrl } = require('./csv');
 const { fitInviteNote, inviteRule, languageInstruction, TEXT_SCHEMA, MESSAGE_MAX, INVITE_NOTE_MAX } = require('./prospects');
 
-const SOURCES = ['all', 'activity', 'viewers', 'discover'];
+const SOURCES = ['all', 'activity', 'viewers', 'discover', 'engaged'];
+
+// Engaged now: people who in the last 30 days wrote, commented on or reacted to LinkedIn posts about the Context's topics.
+const TOPICS_MAX = 6;
+const SCAN_POSTS_PER_TOPIC = 20;
+const SCAN_DEEP_POSTS = 6; // relevant posts whose comments and reactions are fetched
+const SCAN_COMMENTS = 20;
+const SCAN_REACTIONS = 30;
+const SCAN_MIN_SCORE = 50;
+const ENGAGED_TEXT_MAX = 400; // "what they did" and "why it's relevant"
+const TOPICS_SCHEMA = { type: 'object', properties: { topics: { type: 'array', items: { type: 'string' } } }, required: ['topics'], additionalProperties: false };
+const POST_SCORE_SCHEMA = {
+  type: 'object',
+  properties: {
+    posts: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'integer' }, score: { type: 'integer' }, reason: { type: 'string' } },
+        required: ['id', 'score', 'reason'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['posts'],
+  additionalProperties: false,
+};
+const ENGAGED_PICK_SCHEMA = {
+  type: 'object',
+  properties: {
+    picks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'integer' }, priority: { type: 'integer' }, did: { type: 'string' }, why: { type: 'string' }, approach: { type: 'string' } },
+        required: ['id', 'priority', 'did', 'why', 'approach'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['picks'],
+  additionalProperties: false,
+};
+/** Cuts a text to at most n characters (incl. the ellipsis). */
+const fit = (s, n) => { const x = String(s ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1).trimEnd()}…` : x; };
+const cleanTopics = (v) => listOf(Array.isArray(v) ? v : String(v || '').split(/[\n,]/), TOPICS_MAX, 60);
+const isPersonUrl = (u) => /linkedin\.com\/in\//i.test(String(u || ''));
+const REACTION_WORD = { LIKE: 'liked', PRAISE: 'celebrated', EMPATHY: 'loved', INTEREST: 'found insightful', APPRECIATION: 'supported', ENTERTAINMENT: 'found funny' };
 const SEARCH_RESULTS = 25; // per search
 const MAX_SEARCHES = 6;
 
@@ -145,6 +192,36 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         p.signals.push({ type: 'viewer', score: v.score, at: v.first_seen_at, title: `Viewed ${v.account_name || 'your'}'s profile`, viewed_account_id: v.account_id,
           text: [v.current_title, v.current_company].filter(Boolean).join(' at '), reason: v.reason, angle: v.angle });
       }
+    }
+    if (source === 'engaged') {
+      // 1) Posts, comments and reactions found by the topic scan, judged relevant to the Context.
+      const found = await db.all(`SELECT * FROM topic_engagements WHERE score >= $1 AND COALESCE(occurred_at, detected_at) > now() - interval '30 days'
+        ORDER BY score DESC, COALESCE(occurred_at, detected_at) DESC LIMIT 400`, [SCAN_MIN_SCORE]);
+      for (const e of found) {
+        const p = person(e.person_key, { name: e.name, headline: e.headline, picture: e.picture });
+        if (!p || p.signals.length >= 3 || p.signals.some((x) => x.url === e.post_url)) continue;
+        const author = e.post_author ? `${e.post_author}'s` : 'a';
+        const title = e.kind === 'post' ? `Wrote a post about “${e.topic}”`
+          : e.kind === 'comment' ? `Commented on ${author} post about “${e.topic}”`
+            : `Reacted${e.reaction_type ? ` (${REACTION_WORD[e.reaction_type] || String(e.reaction_type).toLowerCase()})` : ''} to ${author} post about “${e.topic}”`;
+        p.signals.push({ type: 'engagement', kind: e.kind, score: e.score, at: e.occurred_at || e.detected_at, title,
+          text: clip(e.kind === 'reaction' ? e.post_text : e.text, 400), quote: e.kind === 'comment' ? clip(e.post_text, 200) : null, url: e.post_url, reason: e.reason });
+      }
+      // 2) Activity from the feed and watched contacts (anyone, not just watched contacts) that matches the Context.
+      const minScore = (await activityMinScore()) ?? SCAN_MIN_SCORE;
+      const rows = await db.all(`SELECT a.*, s.score, s.reason, s.angle FROM linkedin_activities a JOIN activity_scores s ON s.activity_id = a.id
+        WHERE s.dismissed IS NOT TRUE AND s.score >= $1 AND a.actor_profile_url LIKE '%linkedin.com/in/%'
+          AND COALESCE(a.occurred_at, a.detected_at) > now() - interval '30 days'
+        ORDER BY s.score DESC, COALESCE(a.occurred_at, a.detected_at) DESC LIMIT 300`, [Math.max(minScore, 40)]);
+      for (const a of rows) {
+        const p = person(a.actor_profile_url, { name: a.actor_name, headline: a.actor_headline, picture: a.actor_picture });
+        if (!p || p.signals.length >= 3 || (a.post_url && p.signals.some((x) => x.url === a.post_url))) continue;
+        p.signals.push({ type: 'activity', score: a.score, at: a.occurred_at || a.detected_at, title: activityWhat(a),
+          text: clip(a.text || a.post_text, 400), quote: a.text && a.post_text ? clip(a.post_text, 200) : null, url: a.post_url, reason: a.reason, angle: a.angle });
+      }
+      // Our own LinkedIn accounts are not prospects.
+      const own = new Set(((await listAccounts().catch(() => [])) || []).map((a) => String(a.name || '').toLowerCase()).filter(Boolean));
+      for (const [k, p] of people) if (own.has(String(p.name || '').toLowerCase())) people.delete(k);
     }
     if (source === 'all') {
       const rows = await db.all(`SELECT * FROM linkedin_connections WHERE NOT baseline AND detected_at > now() - interval '14 days' ORDER BY detected_at DESC LIMIT 100`);
@@ -328,6 +405,122 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return [...people.values()].filter((p) => p.name).slice(0, MAX_CANDIDATES);
   }
 
+  // ---------- Engaged now: topics and the LinkedIn scan ----------
+  async function setting(key) { return (await db.get('SELECT value FROM settings WHERE key = $1', [key]))?.value || ''; }
+  async function putSetting(key, value) {
+    await db.run('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()', [key, value]);
+  }
+  async function getTopics() { return cleanTopics((await setting('engaged_topics')).split('\n')); }
+  async function saveTopics(topics) { const t = cleanTopics(topics); await putSetting('engaged_topics', t.join('\n')); return t; }
+  /** The AI reads the Context and suggests LinkedIn search words for what buyers post and talk about. */
+  async function suggestTopics() {
+    const context = await contextText();
+    if (!context) throw httpError(400, 'Add a Context first (your website or a document) – the topics are based on what you sell.');
+    const cfg = await ai.config();
+    const r = await ai.generateJSON({
+      system: [
+        'You help a B2B company find people on LinkedIn who are engaged in topics related to what the company offers.',
+        `From the company context, write 3–${TOPICS_MAX} search words or short phrases (1–3 words each) for LinkedIn post search. They should match what the company's potential buyers post, comment on and react to: the problems the company solves, the work its buyers do, the outcomes they want. Not the company's own name or product names, not generic words like "business" or "growth".`,
+        cfg.language === 'sv' ? 'Use the language the buyers post in; Swedish and English words may be mixed.' : 'Use the language the buyers post in.',
+        '', '<context>', context, '</context>',
+      ].join('\n'),
+      prompt: 'Return the search words.',
+      schema: TOPICS_SCHEMA, name: 'engaged_topics',
+      mockResult: () => ({ topics: ['sales prospecting', 'LinkedIn selling', 'pipeline growth'] }),
+    });
+    const t = cleanTopics(r.data.topics);
+    if (!t.length) throw httpError(502, 'The AI did not suggest any topics. Write a few yourself.');
+    return t;
+  }
+  async function engagedStatus() {
+    const topics = await getTopics();
+    const scannedAt = (await setting('engaged_scanned_at')) || null;
+    const n = await db.get(`SELECT COUNT(DISTINCT person_key)::int AS people, COUNT(DISTINCT post_url)::int AS posts FROM topic_engagements
+      WHERE score >= $1 AND COALESCE(occurred_at, detected_at) > now() - interval '30 days'`, [SCAN_MIN_SCORE]);
+    return { topics, scannedAt, people: n?.people || 0, posts: n?.posts || 0 };
+  }
+
+  /**
+   * Searches LinkedIn posts from the last month for each topic, lets the AI judge which posts relate to the
+   * Context, and stores the authors plus the people who commented on or reacted to the most relevant posts.
+   */
+  async function scanTopics({ topics } = {}) {
+    let list = topics !== undefined && topics !== null ? await saveTopics(topics) : await getTopics();
+    if (!list.length) list = await saveTopics(await suggestTopics());
+    if (!list.length) throw httpError(400, 'Add at least one topic to search for.');
+    const accounts = await listAccounts();
+    if (!accounts.length) throw httpError(400, 'Connect a LinkedIn account first (LinkedIn Setup).');
+    const from = accounts.find((a) => a.id === linkup.accountId) || accounts[0];
+
+    // 1) Post search per topic.
+    const posts = new Map();
+    const errors = [];
+    const since = Date.now() - 30 * 86400e3;
+    const found = await Promise.allSettled(list.map((topic) => linkup.searchPosts(from.id, { keyword: topic, count: SCAN_POSTS_PER_TOPIC, postDate: 'past-month', sortBy: 'relevance' })
+      .then((r) => ({ topic, r }))));
+    for (const f of found) {
+      if (f.status === 'rejected') { errors.push(f.reason?.message || String(f.reason)); continue; }
+      for (const x of f.value.r || []) {
+        const url = x.shareUrl || x.share_url || x.url || (x.backend_urn ? `https://www.linkedin.com/feed/update/${x.backend_urn}` : '');
+        const at = x.created_time ? new Date(Number(x.created_time) * (Number(x.created_time) < 1e12 ? 1000 : 1)) : null;
+        if (!url || posts.has(url) || !String(x.text || '').trim() || (at && at.getTime() < since)) continue;
+        posts.set(url, { url, topic: f.value.topic, text: String(x.text || ''), author: x.actor_name || '', authorUrl: x.actor_profile_url || '', headline: x.actor_description || '',
+          picture: x.actor_image || '', at, likes: Number(x.numLikes) || 0, comments: Number(x.numComments) || 0 });
+      }
+    }
+    if (!posts.size && errors.length) throw httpError(502, `The LinkedIn post search failed: ${errors[0]}`);
+
+    // 2) The AI judges how closely each post relates to the Context.
+    const all = [...posts.values()].slice(0, 80);
+    let scored = [];
+    if (all.length) {
+      const context = await contextText();
+      const r = await ai.generateJSON({
+        system: [
+          'You judge LinkedIn posts for a B2B company. Score each post 0–100 for how closely its subject relates to what the company offers: the problems it solves, the work its buyers do, the outcomes they want (see the context).',
+          '80–100: squarely about it. 50–79: clearly related. Below 50: only loosely related, off topic, job ads, event spam or ads. "reason": one short sentence on the connection.',
+          '', '<context>', context || '(No context documents.)', '</context>',
+        ].join('\n'),
+        prompt: ['Posts:', ...all.map((p, i) => `\n[${i + 1}] ${p.author}${p.headline ? ` – ${clip(p.headline, 120)}` : ''} (search word: ${p.topic})\n${clip(p.text, 500)}`), '', 'Return a score for every post, using the number in brackets as id.'].join('\n'),
+        schema: POST_SCORE_SCHEMA, name: 'engaged_posts',
+        mockResult: () => ({ posts: all.map((p, i) => ({ id: i + 1, score: isPersonUrl(p.authorUrl) && p.likes >= 50 ? 75 : 35, reason: `About ${p.topic}.` })) }),
+      });
+      scored = (r.data.posts || []).filter((x) => all[x.id - 1]).map((x) => ({ ...all[x.id - 1], score: Math.max(0, Math.min(100, Math.round(Number(x.score) || 0))), reason: clip(x.reason, 300) }));
+    }
+    const relevant = scored.filter((p) => p.score >= SCAN_MIN_SCORE).sort((a, b) => b.score - a.score || (b.comments + b.likes) - (a.comments + a.likes));
+
+    // 3) The authors, and the people who commented on or reacted to the most relevant posts.
+    const rows = [];
+    const add = (r) => { const key = keyOf(r.url); if (key && isPersonUrl(key) && r.name) rows.push({ ...r, key }); };
+    for (const p of relevant) add({ url: p.authorUrl, name: p.author, headline: p.headline, picture: p.picture, kind: 'post', text: p.text, post: p });
+    const deep = relevant.filter((p) => p.comments || p.likes).slice(0, SCAN_DEEP_POSTS);
+    const more = await Promise.allSettled(deep.flatMap((p) => [
+      linkup.getPostComments(from.id, p.url, { count: SCAN_COMMENTS }).then((cs) => {
+        for (const c of cs || []) {
+          const who = c.commenter || {};
+          add({ url: who.linkedin_url || who.profile_url, name: who.name, headline: who.occupation || '', picture: who.profile_picture || '', kind: 'comment', text: c.comment_text || c.text || '',
+            at: c.created_time ? new Date(Number(c.created_time) * (Number(c.created_time) < 1e12 ? 1000 : 1)) : null, post: p });
+        }
+      }),
+      linkup.getPostReactions(from.id, p.url, { count: SCAN_REACTIONS }).then((rs) => {
+        for (const x of rs || []) add({ url: x.profile_url, name: x.name, headline: x.subtitle || '', picture: x.profile_picture || '', kind: 'reaction', reaction: x.type || null, post: p });
+      }),
+    ]));
+    for (const m of more) if (m.status === 'rejected') errors.push(m.reason?.message || String(m.reason));
+    for (const r of rows) {
+      const p = r.post;
+      await db.run(`INSERT INTO topic_engagements (person_key, name, headline, picture, kind, text, reaction_type, post_url, post_text, post_author, topic, score, reason, occurred_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+        ON CONFLICT (person_key, post_url, kind) DO UPDATE SET name = EXCLUDED.name, headline = EXCLUDED.headline, picture = EXCLUDED.picture, text = EXCLUDED.text,
+          score = EXCLUDED.score, reason = EXCLUDED.reason, detected_at = now()`,
+      [r.key, clip(r.name, 200), clip(r.headline, 300), r.picture || '', r.kind, clip(r.text, 1500), r.reaction || null, p.url, clip(p.text, 1500),
+        r.kind === 'post' ? '' : clip(p.author, 200), p.topic, p.score, p.reason, r.at || p.at || null]);
+    }
+    await putSetting('engaged_scanned_at', new Date().toISOString());
+    const status = await engagedStatus();
+    return { ...status, found: posts.size, relevant: relevant.length, deep: deep.length, saved: rows.length, error: errors[0] || null };
+  }
+
   // ---------- Build a list ----------
   async function build({ source = 'all', user, criteria, prompt: searchPrompt }) {
     if (!SOURCES.includes(source)) throw httpError(400, 'Unknown list type.');
@@ -351,10 +544,14 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       const system = [
         'You are a sales assistant for a B2B company. Every day you pick the people the user should work on today on LinkedIn.',
         'You get the company\'s context documents (what it sells, to whom, how) and a list of candidates with every signal we have about them: their LinkedIn activity, visits to our profiles, new connections. Each signal may have an earlier AI relevance score (0–100).',
-        source === 'discover'
+        source === 'engaged'
+          ? `These people were active on LinkedIn in the last 30 days around topics that relate to what the company offers: they wrote posts, commented on or reacted to posts. Pick the ${want} most worth contacting (fewer if fewer are genuinely worth it). Prefer: people who fit the ideal customer and buyer roles in the context, active engagement (own posts and comments say more than a like), fresh activity and posts close to what the company does. Leave out competitors, consultants selling the same thing, students and people with no buying role.`
+          : source === 'discover'
           ? `These candidates were found by a LinkedIn search and have no other signals. Pick the ${want} who best fit ${request ? 'the user\'s search request (below) and ' : ''}the ideal customer and buyer roles in the context, judged on their role, seniority and company (fewer if fewer genuinely fit – leave out anyone who does not fit). "why" must say what in their role or company fits.${request ? `\n\nThe user's search request:\n${request}` : ''}`
           : `Pick the ${want} people most worth contacting today (fewer if fewer are genuinely worth it). Prefer: strong fit with the ideal customer and buyer roles in the context, fresh and specific signals, several signals on the same person, and people we are already connected to (easier to reach).`,
-        'For each pick give: priority (0–100), "why" – one or two concrete sentences on why to contact them now, naming the actual signal – and "approach": a short suggestion for how to open the conversation.',
+        source === 'engaged'
+          ? `For each pick give: priority (0–100); "did" – what the person actually did, concretely: which post (its subject and author), what they wrote or how they reacted, and when; at most ${ENGAGED_TEXT_MAX} characters; "why" – why this is relevant for the user and their company, tying the person's role and what they engaged in to what the company offers; at most ${ENGAGED_TEXT_MAX} characters; and "approach": a short suggestion for how to open the conversation.`
+          : 'For each pick give: priority (0–100), "why" – one or two concrete sentences on why to contact them now, naming the actual signal – and "approach": a short suggestion for how to open the conversation.',
         'Base everything only on the information given; do not invent facts.',
         languageInstruction(cfg.language),
         '',
@@ -374,15 +571,18 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       ].join('\n');
       try {
         const r = await ai.generateJSON({
-          system, prompt, schema: PICK_SCHEMA, name: 'today_picks',
+          system, prompt, schema: source === 'engaged' ? ENGAGED_PICK_SCHEMA : PICK_SCHEMA, name: 'today_picks',
           mockResult: () => ({ picks: candidates.slice(0, want).map((c, i) => ({ id: i + 1, priority: Math.max(10, Math.min(100, Math.round(c.rank))),
-            why: `${c.signals[0].title}${c.signals[0].text ? ` – “${clip(c.signals[0].text, 80)}”` : ''}. ${c.signals[0].reason || 'Fits what you offer.'}`,
+            did: `${c.signals[0].title}${c.signals[0].at ? ` (${iso(c.signals[0].at)})` : ''}${c.signals[0].text ? `: “${clip(c.signals[0].text, 160)}”` : ''}.`,
+            why: source === 'engaged' ? `${c.headline ? `As ${c.headline}, ${c.name.split(' ')[0]}` : 'They'} engage in a topic close to what you offer. ${c.signals[0].reason || ''}`.trim()
+              : `${c.signals[0].title}${c.signals[0].text ? ` – “${clip(c.signals[0].text, 80)}”` : ''}. ${c.signals[0].reason || 'Fits what you offer.'}`,
             approach: c.signals[0].angle || 'Refer to the signal and ask a short question.' })) }),
         });
         provider = r.provider;
         const seen = new Set();
         picks = (r.data.picks || []).filter((p) => candidates[p.id - 1] && !seen.has(p.id) && seen.add(p.id)).slice(0, MAX_PICKS)
-          .map((p) => ({ c: candidates[p.id - 1], priority: Math.max(0, Math.min(100, Math.round(Number(p.priority) || 0))), why: clip(p.why, 600), approach: clip(p.approach, 400) }));
+          .map((p) => ({ c: candidates[p.id - 1], priority: Math.max(0, Math.min(100, Math.round(Number(p.priority) || 0))),
+            why: source === 'engaged' ? fit(p.why, ENGAGED_TEXT_MAX) : clip(p.why, 600), approach: clip(p.approach, 400), did: source === 'engaged' ? fit(p.did, ENGAGED_TEXT_MAX) : '' }));
       } catch (err) {
         if (err.status === 400) throw err; // no AI provider connected
         log(`Today list: AI ranking failed, using signal scores instead: ${err.message}`);
@@ -390,7 +590,9 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         provider = 'fallback';
       }
       if (!picks) {
-        picks = candidates.slice(0, want).map((c) => ({ c, priority: Math.min(100, Math.round(c.rank)), why: [c.signals[0].title, c.signals[0].reason].filter(Boolean).join(' – '), approach: c.signals[0].angle || '' }));
+        picks = candidates.slice(0, want).map((c) => ({ c, priority: Math.min(100, Math.round(c.rank)), why: fit(c.signals[0].reason || 'Engaged in a topic close to what you offer.', ENGAGED_TEXT_MAX), approach: c.signals[0].angle || '',
+          did: source === 'engaged' ? fit(`${c.signals[0].title}${c.signals[0].text ? `: “${c.signals[0].text}”` : ''}`, ENGAGED_TEXT_MAX) : '' }));
+        if (source !== 'engaged') for (const p of picks) p.why = [p.c.signals[0].title, p.c.signals[0].reason].filter(Boolean).join(' – ');
       }
       picks.sort((a, b) => b.priority - a.priority);
     } else picks = [];
@@ -399,9 +601,9 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       [source, user || '', candidates.length, provider]);
     for (const [i, p] of picks.entries()) {
       const { c } = p;
-      await db.run(`INSERT INTO today_items (list_id, rank, person_key, name, headline, picture, company, profile_url, priority, why, approach, signals)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-      [list.id, i + 1, c.key, clip(c.name, 200), clip(c.headline, 300), c.picture || '', clip(c.company, 200), c.profile_url, p.priority, p.why, p.approach, JSON.stringify(c.signals)]);
+      await db.run(`INSERT INTO today_items (list_id, rank, person_key, name, headline, picture, company, profile_url, priority, why, approach, signals, did)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+      [list.id, i + 1, c.key, clip(c.name, 200), clip(c.headline, 300), c.picture || '', clip(c.company, 200), c.profile_url, p.priority, p.why, p.approach, JSON.stringify(c.signals), p.did || '']);
     }
     return get(list.id);
   }
@@ -426,7 +628,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       const research = await db.get('SELECT * FROM person_research WHERE person_key = $1 ORDER BY id DESC LIMIT 1', [it.person_key]);
       out.push({
         id: it.id, rank: it.rank, key: it.person_key, name: it.name, headline: it.headline, picture: it.picture, company: it.company,
-        profile_url: it.profile_url, priority: it.priority, why: it.why, approach: it.approach,
+        profile_url: it.profile_url, priority: it.priority, why: it.why, approach: it.approach, did: it.did || '',
         signals: typeof it.signals === 'string' ? JSON.parse(it.signals) : it.signals || [],
         accounts: connected[it.person_key] || [],
         draft: msgs.find((m) => m.status === 'draft') || null,
@@ -588,6 +790,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       'What is happening now (signals):',
       ...it.signals.map((s) => `- ${iso(s.at) || '?'} · ${s.title}${s.text ? `: "${s.text}"` : ''}${s.quote ? ` (on: "${s.quote}")` : ''}`),
       '',
+      it.did ? `What they did on LinkedIn recently: ${it.did}` : null,
       `Why contact them today: ${it.why}`,
       it.approach ? `Suggested approach: ${it.approach}` : null,
       '',
@@ -894,7 +1097,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
+  return { build, latest, get, dismiss, generate, collect, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;

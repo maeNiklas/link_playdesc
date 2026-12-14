@@ -317,6 +317,29 @@ const SCHEMA = `
     person_key TEXT PRIMARY KEY,
     until TIMESTAMPTZ NOT NULL
   );
+  -- Engaged now: what the person did (at most 400 characters)
+  ALTER TABLE today_items ADD COLUMN IF NOT EXISTS did TEXT NOT NULL DEFAULT '';
+  -- Engaged now: people who wrote, commented on or reacted to LinkedIn posts about the Context's topics
+  CREATE TABLE IF NOT EXISTS topic_engagements (
+    id SERIAL PRIMARY KEY,
+    person_key TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    reaction_type TEXT,
+    post_url TEXT NOT NULL,
+    post_text TEXT NOT NULL DEFAULT '',
+    post_author TEXT NOT NULL DEFAULT '',
+    topic TEXT NOT NULL DEFAULT '',
+    score INTEGER,
+    reason TEXT,
+    occurred_at TIMESTAMPTZ,
+    detected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (person_key, post_url, kind)
+  );
+  CREATE INDEX IF NOT EXISTS topic_engagements_at ON topic_engagements (detected_at);
   CREATE TABLE IF NOT EXISTS person_profiles (
     profile_url TEXT PRIMARY KEY,
     data JSONB NOT NULL,

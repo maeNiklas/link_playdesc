@@ -124,6 +124,21 @@ function createLinkupClient({ apiKey, accountId, fetchImpl = fetch, timeoutMs = 
       const data = await call('profiles', null, null, { account_id: forAccountId, action: 'get_reactions', params: { profile_url: profileUrl, count } });
       return data.reactions || [];
     },
+    /** LinkedIn post search by keyword (post_date: past-24h | past-week | past-month). 1 credit per 10. */
+    async searchPosts(forAccountId, { keyword, count = 20, postDate = 'past-month', sortBy = 'relevance' } = {}) {
+      const data = await call('content', null, null, { account_id: forAccountId, action: 'search', params: { keyword, count, post_date: postDate, sort_by: sortBy } });
+      return data.posts || [];
+    },
+    /** Who reacted to a post. 1 credit per 10. */
+    async getPostReactions(forAccountId, postUrl, { count = 30 } = {}) {
+      const data = await call('content', null, null, { account_id: forAccountId, action: 'get_reactions', params: { post_url: postUrl, count } });
+      return data.reactions || [];
+    },
+    /** Comments on a post. 1 credit per 10. */
+    async getPostComments(forAccountId, postUrl, { count = 20 } = {}) {
+      const data = await call('content', null, null, { account_id: forAccountId, action: 'get_comments', params: { post_url: postUrl, count } });
+      return data.comments || [];
+    },
     /** A single-use page on LinkupAPI where a user connects their own LinkedIn (sign-in and 2FA there). Free. */
     async createConnectLink(params) {
       return call('accounts/connect-link', null, null, params);
@@ -377,6 +392,28 @@ function createMockClient({ log = console.log } = {}) {
     async getProfileReactions(forAccountId, profileUrl) {
       return [{ reaction_id: `urn:li:fsd_update:(urn:li:activity:2,${profileUrl.length})`, reaction_type: 'CELEBRATE', reaction_target: 'POST', reaction_time_days: 2,
         reactor: { name: 'Watched Contact', profile_url: profileUrl }, post: { url: 'https://www.linkedin.com/feed/update/urn:li:ugcPost:2', content: 'We just closed a new investment round!', author: { name: 'Ida Strand' } } }];
+    },
+    async searchPosts(forAccountId, { keyword = '' } = {}) {
+      const slug = String(keyword).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const t = Math.floor(mockStartedAt / 1000);
+      return [
+        { backend_urn: `urn:li:activity:${slug}-1`, shareUrl: `https://www.linkedin.com/posts/lena-berg_${slug}-activity-1`, text: `How we doubled our pipeline with ${keyword} – three things that actually worked for our sales team.`,
+          numLikes: 120, numComments: 18, actor_name: 'Lena Berg', actor_description: 'VP Sales at Fjordtech', actor_image: '', actor_profile_url: 'https://www.linkedin.com/in/lena-berg', created_time: t - 3 * 86400 },
+        { backend_urn: `urn:li:activity:${slug}-2`, shareUrl: `https://www.linkedin.com/posts/acme_${slug}-activity-2`, text: `Join our webinar about ${keyword}!`,
+          numLikes: 4, numComments: 0, actor_name: 'Acme AB', actor_description: '', actor_profile_url: 'https://www.linkedin.com/company/acme', created_time: t - 5 * 86400 },
+        { backend_urn: `urn:li:activity:${slug}-3`, shareUrl: `https://www.linkedin.com/posts/oskar-nystrom_${slug}-activity-3`, text: 'My holiday photos from Gotland.',
+          numLikes: 30, numComments: 2, actor_name: 'Oskar Nyström', actor_description: 'Photographer', actor_image: '', actor_profile_url: 'https://www.linkedin.com/in/oskar-nystrom', created_time: t - 86400 },
+      ];
+    },
+    async getPostReactions() {
+      return [
+        { name: 'Mikael Sund', subtitle: 'Head of Sales at Nordpoint', profile_url: 'https://www.linkedin.com/in/mikael-sund', profile_picture: '', type: 'INTEREST' },
+        { name: 'Some Company', subtitle: '', profile_url: 'https://www.linkedin.com/company/some-company', profile_picture: '', type: 'LIKE' },
+      ];
+    },
+    async getPostComments() {
+      return [{ comment_urn: 'urn:li:comment:mock-1', comment_text: 'Great points – we struggle with exactly this. How long did it take before you saw results?', created_time: mockStartedAt - 2 * 86400e3,
+        num_likes: 3, commenter: { name: 'Hanna Ek', linkedin_url: 'https://www.linkedin.com/in/hanna-ek', occupation: 'Sales Director at Brightly', profile_picture: '' } }];
     },
     async listAccounts() {
       return { total: mockAccounts.length, items: mockAccounts.map((a) => ({ ...a })) };

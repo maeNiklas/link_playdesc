@@ -666,6 +666,7 @@ const V3_TASKS = {
   all: { title: 'Who should I work on today?', empty: 'Nobody stands out right now. Add Context or watch more contacts – then try again.' },
   viewers: { title: 'Who viewed my profile?', empty: 'No relevant profile viewers in the last 30 days (only viewers the AI scored 40+ are included).' },
   discover: { title: 'Who should I reach out to next?', empty: 'The search found nobody new who fits your Context. Try other job titles, a wider location or "Everyone not connected yet".' },
+  engaged: { title: 'Who is engaged in my topics right now?', empty: 'Nobody engaged in your topics in the last 30 days stood out. Try other or broader topics above and search again.' },
   activity: { title: 'Who is talking about what we do?', empty: 'No watched contact has done anything that matches your Context closely enough in the last 30 days. Lower the match level above, or watch more contacts.' },
 };
 const v3 = { task: null, data: null, open: {}, building: false, writing: false, researchOpen: {}, researchPolling: new Set() };
@@ -1064,6 +1065,7 @@ async function openV3Task(task) {
   $('#v3-list').innerHTML = '<div class="tl-empty">Loading…</div>';
   showV3Level(task);
   showDiscover(task);
+  showEngaged(task);
   window.scrollTo(0, 0);
   try {
     const d = await api('/v3/today?source=' + task);
@@ -1074,7 +1076,7 @@ async function openV3Task(task) {
     renderV3();
   } catch (err) { $('#v3-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; }
 }
-async function buildV3List() {
+async function buildV3List({ scan = false } = {}) {
   if (v3.building) return;
   const task = v3.task;
   v3.building = true;
@@ -1087,6 +1089,21 @@ async function buildV3List() {
     ? '<div class="v3-thinking"><span class="spinner"></span><div><strong>Searching LinkedIn…</strong><div class="muted small">We search for each job title, leave out people you already know, and the AI picks the ones who best fit your Context. This takes up to a minute.</div></div></div>'
     : `<div class="v3-thinking"><span class="spinner"></span><div><strong>Going through everything we know…</strong><div class="muted small">First the AI judges new activity and profile viewers against your Context, then it picks the people most worth your time. This takes up to a minute.</div></div></div>`;
   try {
+    if (task === 'engaged') {
+      // Search LinkedIn posts first (when asked, or when the last search is more than 12 hours old), then pick people.
+      const st = v3.engaged || {};
+      const topics = engagedTopics();
+      const stale = !st.scannedAt || Date.now() - new Date(st.scannedAt).getTime() > 12 * 3600e3 || topics.join('\n') !== (st.topics || []).join('\n');
+      if (scan || stale) {
+        $('#v3-list').innerHTML = '<div class="v3-thinking"><span class="spinner"></span><div><strong>Searching LinkedIn posts from the last 30 days…</strong><div class="muted small">We search each topic, the AI judges which posts relate to your Context, and we look at who wrote, commented on and reacted to them. This takes up to a minute.</div></div></div>';
+        const r = await api('/v3/engaged/scan', { body: { topics: topics.length ? topics : undefined } });
+        showEngagedStatus(r);
+        if (!engagedTopics().length) $('#v3-engaged-topics').value = (r.topics || []).join('\n');
+        if (r.error && !r.saved) toast(`Part of the LinkedIn search failed: ${r.error}`, true);
+      }
+      if (v3.task !== task) return;
+      $('#v3-list').innerHTML = '<div class="v3-thinking"><span class="spinner"></span><div><strong>Picking the people most worth your time…</strong><div class="muted small">The AI reads what each person did and writes why it matters to you.</div></div></div>';
+    }
     const d = await api('/v3/today/build', { body: { source: task, prompt: task === 'discover' ? discoverPrompt() : undefined } });
     if (task === 'discover') showDiscoverUsed(d.criteria);
     if (v3.task === task) { v3.data = d; renderV3(); $('#v3-notice').innerHTML = scoringNotice(d.scoring); }
@@ -1111,7 +1128,7 @@ function renderV3() {
   const todo = items.filter((i) => !i.draft && !i.sent);
   setV3Step(!items.length ? 1 : todo.length === items.length ? 1 : drafts ? 3 : sent === items.length ? 3 : 2);
   $('#v3-sub').textContent = items.length
-    ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} ${d.list.source === 'discover' ? 'found on LinkedIn' : 'with signals'} · made ${fmtDateTime(d.list.created_at)}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
+    ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} ${d.list.source === 'discover' ? 'found on LinkedIn' : d.list.source === 'engaged' ? 'engaged in your topics' : 'with signals'} · made ${fmtDateTime(d.list.created_at)}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
     : `Made ${fmtDateTime(d.list.created_at)}`;
   $('#v3-bulk').hidden = !todo.length;
   $('#v3-write-all').textContent = `Write messages to ${todo.length === items.length ? 'all' : 'the remaining'} ${todo.length}`;
@@ -1128,7 +1145,7 @@ function renderV3() {
     + (done.length ? `<h3 class="v3-sent-head">Moved to Cool down (${done.length}) <a href="#" data-v3-go="cooldown" class="small">See everyone in cool down</a></h3>${done.map((it) => v3Card(it, accounts)).join('')}` : '');
   bindV3Events();
 }
-const V3_SIGNAL_ICON = { activity: '💬', viewer: '👀', company: '⚡', new_contact: '🤝' };
+const V3_SIGNAL_ICON = { engagement: '🔥', activity: '💬', viewer: '👀', company: '⚡', new_contact: '🤝' };
 function v3Card(it, accounts) {
   const connectedIds = new Set(it.accounts.map((a) => a.id));
   const mine = (state.me.linkedin?.accounts || []).map((a) => a.id);
@@ -1165,7 +1182,9 @@ function v3Card(it, accounts) {
       </div>
       <div class="pr-score ${scoreClass(it.priority)}" title="Priority (0–100)">${it.priority}</div>
     </div>
-    <div class="v3-why"><span class="v3-label">Why now</span>${esc(it.why)}${it.approach ? `<div class="muted small">Approach: ${esc(it.approach)}</div>` : ''}</div>
+    ${it.did ? `<div class="v3-did"><span class="v3-label">What they did</span>${esc(it.did)}</div>
+    <div class="v3-why"><span class="v3-label">Why it's relevant to you</span>${esc(it.why)}${it.approach ? `<div class="muted small">Approach: ${esc(it.approach)}</div>` : ''}</div>`
+    : `<div class="v3-why"><span class="v3-label">Why now</span>${esc(it.why)}${it.approach ? `<div class="muted small">Approach: ${esc(it.approach)}</div>` : ''}</div>`}
     <details class="v3-signals"><summary>${it.signals.length} ${it.signals.length === 1 ? 'signal' : 'signals'}</summary><ul>${signals}</ul></details>
     ${researchBlock(it)}
     ${draft}${sent}
@@ -1375,6 +1394,40 @@ $('#v3-discover').addEventListener('submit', (e) => {
   buildV3List();
 });
 $('#v3-discover-suggest').addEventListener('click', suggestDiscover);
+
+// ---------------- Engaged now (people engaging with LinkedIn posts about the Context's topics) ----------------
+function engagedTopics() { return $('#v3-engaged-topics').value.split('\n').map((t) => t.trim()).filter(Boolean).slice(0, 6); }
+function showEngagedStatus(st) {
+  v3.engaged = st;
+  const el = $('#v3-engaged-status');
+  if (!st || !st.scannedAt) { el.hidden = true; return; }
+  const extra = st.found != null ? ` · this search: ${st.found} posts found, ${st.relevant} relevant` : '';
+  el.textContent = `Last searched ${fmtDateTime(st.scannedAt)} · ${st.people} ${st.people === 1 ? 'person' : 'people'} engaged in ${st.posts} relevant ${st.posts === 1 ? 'post' : 'posts'} the last 30 days${extra}`;
+  el.hidden = false;
+}
+async function suggestEngaged() {
+  const btn = $('#v3-engaged-suggest');
+  const ta = $('#v3-engaged-topics');
+  if (ta.value.trim() && !confirm('Replace your topics with new ones suggested from your Context?')) return;
+  btn.disabled = true; btn.textContent = 'Reading your Context…';
+  try { ta.value = (await api('/v3/engaged/topics/suggest', { body: {} })).topics.join('\n'); } catch (err) { toast(err.message, true); }
+  btn.disabled = false; btn.textContent = 'Suggest from Context';
+}
+async function showEngaged(task) {
+  const f = $('#v3-engaged');
+  f.hidden = task !== 'engaged';
+  if (f.hidden) return;
+  try {
+    const st = await api('/v3/engaged');
+    $('#v3-engaged-topics').value = (st.topics || []).join('\n');
+    showEngagedStatus(st);
+  } catch (err) { toast(err.message, true); }
+}
+$('#v3-engaged').addEventListener('submit', (e) => {
+  e.preventDefault();
+  buildV3List({ scan: true });
+});
+$('#v3-engaged-suggest').addEventListener('click', suggestEngaged);
 
 /** Explains an empty profile-viewer list from what was fetched and judged. */
 function viewersEmptyText(v) {

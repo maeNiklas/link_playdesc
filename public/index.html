@@ -90,6 +90,7 @@
         <button data-v3-nav="task-viewers"><span class="sq c-purple">PV</span>Profile viewers</button>
         <button data-v3-nav="task-activity"><span class="sq c-green">AC</span>Activity</button>
         <button data-v3-nav="task-discover"><span class="sq c-teal">FP</span>Find new people</button>
+        <button data-v3-nav="task-engaged"><span class="sq c-orange">EN</span>Engaged now</button>
         <div class="nav-section">Conversations</div>
         <button data-v3-nav="inbox"><span class="sq c-blue">IN</span><span class="nav-count" id="nav-inbox-count" hidden></span>Inbox</button>
         <button data-v3-nav="cooldown"><span class="sq c-cyan">CD</span><span class="nav-count muted-count" id="nav-cooldown-count" hidden></span>Cool down</button>
@@ -139,6 +140,11 @@
             <span class="v3-task-title">Who should I reach out to next?</span>
             <span class="muted">New people on LinkedIn who match the customers in your Context – found by search, ranked by the AI, with a connection request to each.</span>
           </button>
+          <button class="v3-task" data-v3-task="engaged">
+            <span class="sq c-orange big">🔥</span>
+            <span class="v3-task-title">Who is engaged in my topics right now?</span>
+            <span class="muted">People who in the last 30 days wrote, commented on or liked LinkedIn posts about what your Context is about – what they did, why it matters to you, and a message to each.</span>
+          </button>
         </div>
         <section class="v3-limits" id="v3-limits" hidden>
           <div class="v3-limits-head">
@@ -187,6 +193,18 @@
           <textarea name="prompt" id="v3-discover-prompt" rows="5" maxlength="2000" placeholder="E.g. Find Heads of Sales and CEOs at B2B software companies in Sweden with 20–200 employees. Search among 2nd-degree connections."></textarea>
           <p class="muted small" id="v3-discover-used" hidden></p>
           <div class="row"><button type="submit" class="primary" id="v3-discover-go">Search LinkedIn</button><span class="muted small">Searches from your LinkedIn account. People you're already connected to or wrote to recently are left out.</span></div>
+        </form>
+        <form id="v3-engaged" class="v3-discover panel" hidden>
+          <div class="v3-discover-head">
+            <div>
+              <strong>Topics to look for on LinkedIn</strong>
+              <p class="muted small">Suggested by the AI from your Context. One per line – short words or phrases your buyers post and talk about. We search posts from the last 30 days and look at who wrote, commented on and reacted to the relevant ones.</p>
+            </div>
+            <button type="button" class="small" id="v3-engaged-suggest">Suggest from Context</button>
+          </div>
+          <textarea name="topics" id="v3-engaged-topics" rows="4" maxlength="600" placeholder="E.g.&#10;sales prospecting&#10;LinkedIn selling&#10;pipeline growth"></textarea>
+          <p class="muted small" id="v3-engaged-status" hidden></p>
+          <div class="row"><button type="submit" class="primary" id="v3-engaged-go">Search LinkedIn now</button><span class="muted small">Searches from your LinkedIn account (uses LinkupAPI credits). People in cool down or a conversation are left out.</span></div>
         </form>
         <div id="v3-notice" class="notice"></div>
         <div id="v3-bulk" class="v3-bulk" hidden>
