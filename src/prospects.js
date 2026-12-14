@@ -574,6 +574,13 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
       if (/CUSTOM_MESSAGE_TOO_LONG|message is too long/i.test(`${err.code} ${err.message}`)) {
         err.message = `LinkedIn rejected the note as too long for this account (${body.length} characters). Shorten it – a free LinkedIn account allows at most 200 characters, a paid one 300.`;
       }
+      if (err.paced) {
+        // Our own pacing or the account's quarantine: the message waits in the queue and goes out automatically later.
+        err.rateLimited = true;
+        err.message = `${err.message} The ${m.mode === 'message' ? 'message' : 'connection request'} is queued and goes out automatically.`;
+        await db.run("UPDATE prospect_messages SET status = 'scheduled', scheduled_for = COALESCE(scheduled_for, now()), error = $2 WHERE id = $1", [m.id, err.message]);
+        throw err;
+      }
       if (err.status === 429 || /RATE_LIMIT/i.test(`${err.code} ${err.subCode} ${err.message}`)) {
         err.rateLimited = true;
         err.status = 429;

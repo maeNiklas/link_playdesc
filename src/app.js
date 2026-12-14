@@ -977,6 +977,24 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { limits } = await getCtx(req.tenantId);
     res.json(await limits.usage());
   }));
+  // How hot each LinkedIn account is, and quarantine (every logged-in user – it only ever slows things down).
+  app.get('/api/v3/heat', wrap(async (req, res) => {
+    const { pace, limits, connections } = await getCtx(req.tenantId);
+    const accounts = await connections.linkedinAccounts().catch(() => []);
+    const usage = await limits.usage().catch(() => null);
+    res.json(await pace.heat({ accounts, usage }));
+  }));
+  app.post('/api/v3/heat/:accountId/quarantine', wrap(async (req, res) => {
+    const { pace, connections } = await getCtx(req.tenantId);
+    const id = String(req.params.accountId);
+    if (!(await connections.linkedinAccounts()).some((a) => a.id === id)) return res.status(404).json({ error: "That LinkedIn account isn't connected to this account." });
+    res.json({ quarantine: await pace.quarantine(id, { hours: (req.body || {}).hours, reason: (req.body || {}).reason || 'Put in quarantine by hand', by: req.user }) });
+  }));
+  app.delete('/api/v3/heat/:accountId/quarantine', wrap(async (req, res) => {
+    const { pace } = await getCtx(req.tenantId);
+    await pace.release(String(req.params.accountId));
+    res.json({ ok: true });
+  }));
   app.post('/api/v3/limits/:accountId/check', requireAdmin, wrap(async (req, res) => {
     const { limits } = await getCtx(req.tenantId);
     await limits.recheck(String(req.params.accountId));

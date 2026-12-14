@@ -320,6 +320,17 @@ const SCHEMA = `
   -- Engaged now: what the person did (at most 400 characters)
   ALTER TABLE today_items ADD COLUMN IF NOT EXISTS did TEXT NOT NULL DEFAULT '';
   ALTER TABLE today_lists ADD COLUMN IF NOT EXISTS company_criteria BOOLEAN NOT NULL DEFAULT false;
+  CREATE TABLE IF NOT EXISTS linkedin_calls (
+    id BIGSERIAL PRIMARY KEY,
+    account_id TEXT NOT NULL,
+    method TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    units INTEGER NOT NULL DEFAULT 1,
+    ok BOOLEAN,
+    error TEXT,
+    at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  CREATE INDEX IF NOT EXISTS linkedin_calls_account ON linkedin_calls (account_id, at DESC);
   -- Engaged now: people who wrote, commented on or reacted to LinkedIn posts about the Context's topics
   CREATE TABLE IF NOT EXISTS topic_engagements (
     id SERIAL PRIMARY KEY,

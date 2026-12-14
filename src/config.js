@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const { openDb, ensureTenantSchema } = require('./db');
 const { createTenantsService, scopeLinkup } = require('./tenants');
+const { createPaceService } = require('./pace');
 const { createMailer } = require('./email');
 const { httpError } = require('./outreach');
 const { createLinkupClient, createMockClient } = require('./linkup');
@@ -153,7 +154,9 @@ function makeContextFactory(config) {
       } catch (err) { console.error('Reclaim default account:', err.message); }
     }
     const allowed = async () => tenants.allowedAccounts((await tenants.get(t.id)) || t);
-    const linkup = scopeLinkup(baseLinkup(t, tenants), allowed, t.main_account_id);
+    // Every LinkedIn call is paced per account and blocked while the account is in quarantine (src/pace.js).
+    const pace = createPaceService({ db, enforce: !config.mock || process.env.PACE_ENFORCE === '1' });
+    const linkup = scopeLinkup(pace.wrap(baseLinkup(t, tenants)), allowed, t.main_account_id);
     const schedule = createScheduleService({ db });
     const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays, schedule });
     const outgoing = createOutgoingService({ db, allowHttp: !process.env.VERCEL });
@@ -185,7 +188,7 @@ function makeContextFactory(config) {
     const mylikes = createMyLikesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
     const flows = createFlowsService({ db, ai, today, prospects, schedule, facts: (people) => mylikes.facts(people), contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
     replyCheck = (m) => flows.replyCheck(m);
-    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox, flows, mylikes };
+    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox, flows, mylikes, pace };
   }
 
   async function getCtx(tenantId = 1) {

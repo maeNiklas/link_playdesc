@@ -796,3 +796,21 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .crit-met .crit-mark { background: var(--ok-bg); color: var(--ok); }
 .crit-not_met .crit-mark { background: var(--bad-bg); color: var(--bad); }
 .v3-crit-list li > div { min-width: 0; overflow-wrap: anywhere; }
+
+/* How hot each LinkedIn account is (home page) */
+.v3-heat { margin-top: 18px; }
+.heat-card { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; margin-top: 10px; display: grid; gap: 8px; background: var(--bg); }
+.heat-card.heat-q { background: var(--info-bg); border-color: var(--sky); }
+.heat-top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.heat-gauge { position: relative; height: 10px; border-radius: 999px; background: linear-gradient(90deg, #22c55e 0%, #84cc16 35%, #eab308 55%, #f97316 75%, #dc2626 90%, #7f1d1d 100%); }
+.heat-marker { position: absolute; top: -4px; width: 4px; height: 18px; margin-left: -2px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px #fff; }
+.heat-ends { display: flex; justify-content: space-between; gap: 6px; }
+.heat-advice { margin: 0; }
+.heat-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.heat-actions select { width: auto; }
+.heat-details summary { cursor: pointer; }
+.heat-part { display: grid; grid-template-columns: minmax(0, 1fr) 120px auto; gap: 10px; align-items: center; font-size: 13px; margin-top: 6px; }
+.heat-part-bar { height: 6px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.heat-part-bar i { display: block; height: 100%; }
+.heat-part-bar i.ok { background: var(--ok); } .heat-part-bar i.warn { background: #eab308; } .heat-part-bar i.bad { background: var(--bad); }
+@media (max-width: 640px) { .heat-ends span:nth-child(2), .heat-ends span:nth-child(3) { display: none; } .heat-part { grid-template-columns: minmax(0, 1fr) 70px auto; } }

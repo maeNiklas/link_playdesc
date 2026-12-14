@@ -739,6 +739,7 @@ function v3Home() {
   setV3Nav('home');
   $('#v3-home').hidden = false; $('#v3-task').hidden = true;
   loadLimits();
+  loadHeat();
 }
 
 // ---------------- LinkedIn's sending limits (home page) ----------------
@@ -779,6 +780,61 @@ function applyNoteMax() {
     const lim = noteMaxFor(ta.dataset.sender);
     if (Number(ta.dataset.limit) !== lim) { ta.dataset.limit = lim; ta.dispatchEvent(new Event('input')); }
   });
+}
+// ---------------- How hot each LinkedIn account is, and quarantine ----------------
+const HEAT_COLOR = { cool: 'ok', warm: 'warn', hot: 'bad', overheated: 'bad' };
+let heatTimer = null;
+function heatCard(a) {
+  const q = a.quarantine;
+  const parts = a.parts.map((p) => {
+    const pct = Math.min(100, Math.round((p.used / (p.limit || 1)) * 100));
+    return `<div class="heat-part"><span>${esc(p.label)}</span><span class="heat-part-bar"><i style="width:${pct}%" class="${pct >= 90 ? 'bad' : pct >= 60 ? 'warn' : 'ok'}"></i></span><span class="muted">${p.used} / ~${p.limit}</span></div>`;
+  }).join('');
+  const hot = a.level === 'hot' || a.level === 'overheated';
+  return `<div class="heat-card heat-${a.level}${q ? ' heat-q' : ''}" data-id="${esc(a.id)}">
+    <div class="heat-top">
+      <strong>${esc(a.name)}</strong>
+      ${q ? `<span class="chip bad">🧊 In quarantine until ${esc(fmtDateTime(q.until))}</span>` : `<span class="chip ${HEAT_COLOR[a.level]}">${esc(a.label)} · ${a.score}/100</span>`}
+    </div>
+    <div class="heat-gauge" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${a.score}" aria-label="How hot ${esc(a.name)} is"><span class="heat-marker" style="left:${a.score}%"></span></div>
+    <div class="heat-ends small muted"><span>Cool – go ahead</span><span>Warm</span><span>Hot – pause</span><span>Quarantine</span></div>
+    ${q ? `<p class="small"><strong>Nothing is done on LinkedIn from this account until then.</strong> Scheduled messages wait in the queue and go out afterwards.${q.reason ? ` Reason: ${esc(q.reason)}` : ''}${q.by ? ` <span class="muted">(${esc(q.by)})</span>` : ''}</p>`
+      : `<p class="heat-advice"><strong>${esc(a.advice)}</strong> <span class="muted small">${esc(a.why)}</span></p>`}
+    <div class="heat-actions">
+      ${q ? `<button class="small" data-heat-release="${esc(a.id)}">End quarantine now</button>`
+        : `<button class="small ${hot ? 'primary' : ''}" data-heat-q="${esc(a.id)}" data-hours="${a.level === 'hot' ? 4 : 24}">🧊 Quarantine ${a.level === 'hot' ? '4 hours' : '24 hours'}</button>
+          <select class="small" data-heat-q-other="${esc(a.id)}" aria-label="Quarantine for another time"><option value="">Other time…</option><option value="2">2 hours</option><option value="8">8 hours</option><option value="24">24 hours</option><option value="48">48 hours</option><option value="72">3 days</option></select>`}
+      <span class="muted small">${a.calls.minute} calls this minute · ${a.calls.hour} the last hour · ${a.calls.day} the last 24 h</span>
+    </div>
+    <details class="heat-details"><summary class="small">What counts (last 24 hours)</summary>${parts}<p class="muted small">The limits are LinkupAPI's conservative recommendations per account. Messages and connection requests count from midnight in your time zone.</p></details>
+  </div>`;
+}
+async function loadHeat() {
+  const box = $('#v3-heat');
+  clearTimeout(heatTimer);
+  try {
+    const d = await api('/v3/heat');
+    if (!d.accounts.length) { box.hidden = true; return; }
+    $('#v3-heat-cap').textContent = d.perMinute;
+    $('#v3-heat-updated').textContent = `Updated ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+    const open = new Set($$('#v3-heat-list details[open]').map((x) => x.closest('.heat-card').dataset.id));
+    $('#v3-heat-list').innerHTML = d.accounts.map(heatCard).join('');
+    $$('#v3-heat-list .heat-card').forEach((c) => { if (open.has(c.dataset.id)) c.querySelector('details').open = true; });
+    box.hidden = false;
+    const put = async (id, hours) => {
+      try { await api(`/v3/heat/${encodeURIComponent(id)}/quarantine`, { body: { hours } }); toast(`In quarantine for ${hours} hours`); } catch (err) { toast(err.message, true); }
+      loadHeat();
+    };
+    $$('[data-heat-q]').forEach((b) => b.addEventListener('click', () => put(b.dataset.heatQ, Number(b.dataset.hours))));
+    $$('[data-heat-q-other]').forEach((s) => s.addEventListener('change', () => { if (s.value) put(s.dataset.heatQOther, Number(s.value)); }));
+    $$('[data-heat-release]').forEach((b) => b.addEventListener('click', async () => {
+      if (!confirm('End the quarantine? playdesc starts using the account on LinkedIn again right away.')) return;
+      try { await api(`/v3/heat/${encodeURIComponent(b.dataset.heatRelease)}/quarantine`, { method: 'DELETE' }); toast('Quarantine ended'); } catch (err) { toast(err.message, true); }
+      loadHeat();
+    }));
+  } catch { box.hidden = true; }
+  // Keep it fresh while the home page is open.
+  heatTimer = setTimeout(() => { if (!$('#v3-home').hidden && !document.hidden) loadHeat(); else heatTimer = setTimeout(loadHeat, 60000); }, 60000);
 }
 async function loadLimits() {
   const box = $('#v3-limits');

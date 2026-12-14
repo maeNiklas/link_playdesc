@@ -144,6 +144,7 @@ function createOutreachService({ db, linkup, inviteExpiryDays = 30, schedule = n
         result.errors++;
         await db.run('UPDATE outreach SET last_checked_at = now(), error = $1 WHERE id = $2', [String(err.message || err), o.id]);
         log(`Error checking outreach ${o.id}: ${err.message}`);
+        if (err.paced) break; // the account is paced or in quarantine – the rest waits for a later run
       }
     }
     return result;
