@@ -1090,16 +1090,18 @@ function critWanted(task) {
 }
 async function showCompanyCriteria(task) {
   const box = $('#v3-crit');
-  const text = crit.text === null ? await loadCompanyCriteria() : crit.text;
+  const first = crit.text === null;
+  const text = first ? await loadCompanyCriteria() : crit.text;
   if (v3.task !== task) return;
+  if (first && v3.data?.list && !v3.building) renderV3(); // the web-check button and chips depend on the criteria
   const has = !!text.trim();
   const admin = state.me.role === 'admin';
   box.hidden = !has && !admin;
   $('#v3-crit-on').disabled = !has;
   $('#v3-crit-on').checked = has && critWanted(task);
-  const first = text.split('\n').map((l) => l.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
+  const lines = text.split('\n').map((l) => l.replace(/^[-*•]\s*/, '').trim()).filter(Boolean);
   $('#v3-crit-info').innerHTML = has
-    ? `<span title="${esc(text)}">${esc(first.slice(0, 2).join(' · ').slice(0, 140))}${first.length > 2 ? ` · +${first.length - 2} more` : ''}</span>${admin ? ' · <a href="#" data-v3-go="context">Edit</a>' : ''}`
+    ? `<span title="${esc(text)}">${esc(lines.slice(0, 2).join(' · ').slice(0, 140))}${lines.length > 2 ? ` · +${lines.length - 2} more` : ''}</span>${admin ? ' · <a href="#" data-v3-go="context">Edit</a>' : ''}`
     : 'No company criteria yet. <a href="#" data-v3-go="context">Add them under Context</a>.';
   bindV3Links();
 }
@@ -1186,7 +1188,12 @@ function renderV3() {
   $('#v3-sub').textContent = items.length
     ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} ${d.list.source === 'discover' ? 'found on LinkedIn' : d.list.source === 'engaged' ? 'engaged in your topics' : 'with signals'} · made ${fmtDateTime(d.list.created_at)}${d.list.company_criteria ? ' · filtered by your company criteria' : ''}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
     : `Made ${fmtDateTime(d.list.created_at)}`;
-  $('#v3-bulk').hidden = !todo.length;
+  const unchecked = crit.text ? items.filter((i) => !(i.research && i.research.criteriaCurrent && i.research.status !== 'failed')).length : 0;
+  $('#v3-bulk').hidden = !todo.length && !unchecked;
+  $('#v3-write-all').hidden = !todo.length;
+  $('#v3-check').hidden = !unchecked;
+  $('#v3-check').disabled = v3.checking;
+  $('#v3-check').textContent = `🔎 Check company signals on the web (${unchecked})`;
   $('#v3-write-all').textContent = `Write messages to ${todo.length === items.length ? 'all' : 'the remaining'} ${todo.length}`;
   $('#v3-write-all').disabled = v3.writing;
   if (!items.length) {
@@ -1234,7 +1241,7 @@ function v3Card(it, accounts) {
       <div class="v3-who">
         <div class="pr-name">${tlLink(it.profile_url, esc(it.name || 'Unknown'))}</div>
         <div class="pr-title">${esc(it.headline || '')}${it.company && !String(it.headline || '').includes(it.company) ? ` · ${esc(it.company)}` : ''}</div>
-        <div class="pr-meta">${it.accounts.length ? [...new Set(it.accounts.map((a) => a.name))].map((n) => `<span class="chip info">Connected to ${esc(n)}</span>`).join('') : '<span class="chip neutral">Not connected</span>'}${contactBits(it.contact)}</div>
+        <div class="pr-meta">${it.accounts.length ? [...new Set(it.accounts.map((a) => a.name))].map((n) => `<span class="chip info">Connected to ${esc(n)}</span>`).join('') : '<span class="chip neutral">Not connected</span>'}${contactBits(it.contact)}${fitChip(it.research)}</div>
       </div>
       <div class="pr-score ${scoreClass(it.priority)}" title="Priority (0–100)">${it.priority}</div>
     </div>
@@ -1253,13 +1260,23 @@ function fmtDate(s) { const d = new Date(s); return Number.isNaN(d.getTime()) ? 
 // ---------------- Web research on a person (ChatGPT with web search) ----------------
 const safeUrl = (u) => (/^https?:\/\//i.test(String(u || '')) ? String(u) : '');
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const CRIT_MARK = { met: '✓', not_met: '✗', unclear: '?' };
+const FIT = { strong: ['ok', '✓ Meets your company criteria'], partial: ['warn', '◐ Partly meets your company criteria'], weak: ['bad', '✗ Does not meet your company criteria'], unknown: ['neutral', '? Too little on the web to tell'] };
+/** A chip with the web check against the company criteria (only when it was made against the current criteria, unless always). */
+function fitChip(r, { always = false } = {}) {
+  const cc = r && r.status === 'completed' ? r.result?.criteria_check : null;
+  if (!cc || !FIT[cc.overall] || (!always && !r.criteriaCurrent)) return '';
+  const items = cc.items || [];
+  const met = items.filter((c) => c.status === 'met').length;
+  return `<span class="chip fit-chip ${FIT[cc.overall][0]}" title="${esc(cc.summary || '')}">${FIT[cc.overall][1]}${items.length ? ` · ${met}/${items.length}` : ''}</span>`;
+}
 function researchBlock(it) {
   const r = it.research;
   const company = it.company || '';
   const who = `${(it.name || 'them').split(' ')[0]}${company ? ` and ${company}` : ''}`;
   let inner;
   if (!r) {
-    inner = `<button class="small" data-v3-research="${it.id}" title="ChatGPT searches the web for news about the person and company that relate to your Context">🔎 Research ${esc(who)} on the web</button>`;
+    inner = `<button class="small" data-v3-research="${it.id}" title="ChatGPT searches the web for news about the person and company that relate to your Context${crit.text ? ', and for signals that the company meets your company criteria' : ''}">🔎 Research ${esc(who)} on the web</button>`;
   } else if (r.status === 'running') {
     inner = `<div class="v3-research-wait"><span class="spinner"></span> Researching ${esc(who)} on the web… <span class="muted small">usually 1–3 minutes – you can keep working</span></div>`;
   } else if (r.status === 'failed') {
@@ -1275,12 +1292,23 @@ function researchBlock(it) {
         ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="small">${esc(hostOf(url) || 'Source')} ↗</a>` : ''}</li>`;
     }).join('');
     const openers = (x.openers || []).map((o) => `<li>${esc(o)}</li>`).join('');
+    const cc = x.criteria_check;
+    const ccItems = (cc?.items || []).map((c) => {
+      const url = safeUrl(c.source_url);
+      return `<li class="crit-${esc(c.status)}"><span class="crit-mark">${CRIT_MARK[c.status] || '?'}</span><div><strong>${esc(c.criterion)}</strong>${c.evidence ? ` – ${esc(c.evidence)}` : ''}
+        ${url ? ` <a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="small">${esc(hostOf(url) || 'Source')} ↗</a>` : ''}</div></li>`;
+    }).join('');
+    const ccBlock = cc ? `<div class="v3-label">Company criteria – signals on the web</div>
+        <div class="v3-crit-check">${fitChip(r, { always: true })}${cc.summary ? ` <span>${esc(cc.summary)}</span>` : ''}
+        ${ccItems ? `<ul class="v3-crit-list">${ccItems}</ul>` : ''}
+        ${!r.criteriaCurrent ? '<p class="muted small">Your company criteria have changed since this check. Click <strong>Research again</strong> to check against the new ones.</p>' : ''}</div>` : '';
     const sources = (r.sources || []).filter((s) => safeUrl(s.url) && !(x.findings || []).some((f) => f.source_url === s.url)).slice(0, 6)
       .map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || hostOf(s.url))}</a>`).join(' · ');
     inner = `<details class="v3-research-done" ${v3.researchOpen[it.id] === false ? '' : 'open'} data-v3-research-toggle="${it.id}">
         <summary><strong>Web research</strong> <span class="muted small">${fmtDateTime(r.finishedAt || r.createdAt)}${r.provider === 'mock' ? ' · test mode' : ''}</span> ${confChip}</summary>
         ${x.summary ? `<p>${esc(x.summary)}</p>` : ''}
         ${x.company?.what_they_do ? `<p class="small"><strong>${esc(x.company.name || company || 'Company')}</strong>${safeUrl(x.company.website) ? ` (<a href="${esc(x.company.website)}" target="_blank" rel="noopener noreferrer">${esc(hostOf(x.company.website))}</a>)` : ''}: ${esc(x.company.what_they_do)}</p>` : ''}
+        ${ccBlock}
         ${findings ? `<div class="v3-label">Found</div><ul class="v3-research-list">${findings}</ul>` : '<p class="muted small">Nothing relevant found.</p>'}
         ${openers ? `<div class="v3-label">Ways to open the conversation</div><ul class="v3-research-openers">${openers}</ul>` : ''}
         ${sources ? `<div class="muted small">More sources: ${sources}</div>` : ''}
@@ -1315,10 +1343,16 @@ function updateResearch(itemId, r) {
   const it = v3.data?.items.find((i) => i.id === itemId);
   if (!it) return;
   it.research = r;
+  if (r.status === 'completed' && r.criteria !== undefined) r.criteriaCurrent = !!crit.text && r.criteria === crit.text;
   const el = document.getElementById(`v3-research-${itemId}`);
   if (el) {
     el.outerHTML = researchBlock(it);
     bindResearch(document.getElementById(`v3-research-${itemId}`));
+  }
+  const meta = document.querySelector(`[data-v3-item="${itemId}"] .pr-meta`);
+  if (meta) {
+    meta.querySelectorAll('.fit-chip').forEach((c) => c.remove());
+    meta.insertAdjacentHTML('beforeend', fitChip(r));
   }
   if (r.status === 'running') pollResearch(itemId, r.id);
   if (r.status === 'completed' && v3.researchPolling.has(itemId)) toast(`Research on ${it.name} is ready`);
@@ -1482,6 +1516,28 @@ function bindV3Events() {
     reloadV3().catch((err) => toast(err.message, true));
   }));
 }
+async function checkAllV3() {
+  if (v3.checking || !v3.data?.list) return;
+  v3.checking = true;
+  const task = v3.task;
+  $('#v3-check').disabled = true;
+  $('#v3-progress').textContent = 'Starting web checks of the companies…';
+  try {
+    for (let round = 0; round < 5; round++) {
+      const r = await api(`/v3/today/lists/${v3.data.list.id}/check`, { body: {} });
+      if (v3.task !== task) break;
+      for (const [id, res] of Object.entries(r.research || {})) updateResearch(Number(id), res);
+      if (r.errors?.length) toast(`Some checks failed: ${r.errors.slice(0, 2).join(' · ')}`, true);
+      if (!r.left) break;
+      $('#v3-progress').textContent = `Started ${Object.keys(r.research || {}).length} – ${r.left} left…`;
+    }
+    toast('The web checks are running – each takes 1–3 minutes. Results show on the cards.');
+  } catch (err) { toast(err.message, true); }
+  v3.checking = false;
+  $('#v3-progress').textContent = '';
+  if (v3.task === task) renderV3();
+}
+$('#v3-check').addEventListener('click', () => checkAllV3());
 async function writeAllV3() {
   if (v3.writing || !v3.data) return;
   v3.writing = true;

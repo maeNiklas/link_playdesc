@@ -786,3 +786,13 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .v3-crit input[type=checkbox] { width: 16px; height: 16px; margin: 0; flex: none; }
 .v3-crit-info, #v3-crit-info { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .cx-crit-head { flex-direction: column; } }
+
+/* Web check against the company criteria */
+.v3-crit-check { display: grid; gap: 6px; margin-bottom: 8px; }
+.v3-crit-check > .chip { justify-self: start; }
+.v3-crit-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.v3-crit-list li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.crit-mark { flex: none; width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: var(--hover); color: var(--muted); }
+.crit-met .crit-mark { background: var(--ok-bg); color: var(--ok); }
+.crit-not_met .crit-mark { background: var(--bad-bg); color: var(--bad); }
+.v3-crit-list li > div { min-width: 0; overflow-wrap: anywhere; }

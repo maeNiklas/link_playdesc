@@ -514,6 +514,7 @@ const SCHEMA = `
     finished_at TIMESTAMPTZ
   );
   CREATE INDEX IF NOT EXISTS person_research_person ON person_research (person_key, id DESC);
+  ALTER TABLE person_research ADD COLUMN IF NOT EXISTS criteria TEXT NOT NULL DEFAULT '';
 
   -- Which user a LinkedIn account belongs to, and the hosted connection links users start.
   CREATE TABLE IF NOT EXISTS linkedin_owners (

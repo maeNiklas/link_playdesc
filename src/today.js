@@ -565,6 +565,21 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return { ...status, found: posts.size, relevant: relevant.length, deep: deep.length, saved: rows.length, error: errors[0] || null };
   }
 
+  /** The latest finished web check against the current company criteria, per person. */
+  async function webChecks(keys) {
+    const criteria = await getCompanyCriteria();
+    if (!criteria || !keys.length) return {};
+    const rows = await db.all(`SELECT DISTINCT ON (person_key) person_key, result, created_at FROM person_research
+      WHERE person_key = ANY($1::text[]) AND status = 'completed' AND criteria = $2 AND created_at > now() - interval '${RESEARCH_FRESH_DAYS} days'
+      ORDER BY person_key, id DESC`, [keys, criteria]);
+    const out = {};
+    for (const r of rows) {
+      const c = asJson(r.result)?.criteria_check;
+      if (c?.overall) out[r.person_key] = { overall: c.overall, summary: stripCitations(c.summary || ''), at: iso(r.created_at) };
+    }
+    return out;
+  }
+
   // ---------- Build a list ----------
   async function build({ source = 'all', user, criteria, prompt: searchPrompt, companyCriteria: useCompanyCriteria = false }) {
     if (!SOURCES.includes(source)) throw httpError(400, 'Unknown list type.');
@@ -581,6 +596,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       candidates = await searchCandidates(usedCriteria);
     } else candidates = await collect(source);
     const connected = await connectedAccounts(candidates.map((c) => c.key));
+    const checks = await webChecks(candidates.map((c) => c.key));
     let picks;
     let provider = null;
     if (candidates.length) {
@@ -611,8 +627,9 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         ...candidates.map((c, i) => [
           `\n[${i + 1}] ${c.name || 'Unknown'}${c.headline ? ` – ${c.headline}` : ''}${c.company && !String(c.headline).includes(c.company) ? ` (${c.company})` : ''}`,
           `Connected to us: ${(connected[c.key] || []).length ? 'yes' : 'no'}`,
+          checks[c.key] ? `Web check of the company against the company criteria (${checks[c.key].at}): ${checks[c.key].overall} – ${clip(checks[c.key].summary, 300)}` : null,
           ...c.signals.map((s) => `- ${iso(s.at) || '?'} · ${s.title}${s.score != null ? ` · score ${s.score}` : ''}${s.text ? `: ${clip(s.text, 300)}` : ''}${s.reason ? ` (why relevant: ${clip(s.reason, 200)})` : ''}`),
-        ].join('\n')),
+        ].filter((l) => l !== null).join('\n')),
         '',
         'Return the picks, using the number in brackets as id.',
       ].join('\n');
@@ -665,6 +682,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     if (!list) throw httpError(404, 'The list does not exist.');
     const items = await db.all('SELECT * FROM today_items WHERE list_id = $1 AND NOT dismissed ORDER BY rank', [listId]);
     const connected = await connectedAccounts(items.map((i) => i.person_key));
+    const criteriaNow = await getCompanyCriteria();
     // People who went into cool down after the list was made (written to from another list or page) leave the list.
     const cooled = excludedKeys ? await excludedKeys(items.map((i) => ({ key: i.person_key, name: i.name, profile_url: i.profile_url }))) : new Set();
     const out = [];
@@ -680,7 +698,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         accounts: connected[it.person_key] || [],
         draft: msgs.find((m) => m.status === 'draft') || null,
         sent: sentHere || null,
-        research: research ? publicResearch(research) : null,
+        research: research ? { ...publicResearch(research), criteriaCurrent: !!criteriaNow && research.criteria === criteriaNow } : null,
       });
     }
     return { list, items: out };
@@ -880,6 +898,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     const company = it.company || p?.experience?.find((e) => !e.end)?.company || p?.experience?.[0]?.company || '';
     const signals = typeof it.signals === 'string' ? JSON.parse(it.signals) : it.signals || [];
     const context = await contextText();
+    const criteria = await getCompanyCriteria();
     const cfg = await ai.config();
     const instructions = [
       'You research a B2B prospect on the web before a salesperson contacts them on LinkedIn.',
@@ -888,12 +907,13 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       'Make sure you have the right person: match name, title and company with the LinkedIn data given. If you cannot confirm the identity, say so in identity.note, set confidence low and keep to company facts.',
       'Only professional, public information. Never include private life, family, health, address, political or religious views, or anything sensitive.',
       'For each finding explain in "relevance" how it connects to the seller\'s offer. Then write 2–3 short conversation openers the salesperson could use on LinkedIn – specific, natural, no flattery, no pitch, each built on a finding.',
+      criteria ? criteriaCheckRule(criteria) : null,
       languageInstruction(cfg.language),
       '',
       '<context>',
       context || '(No context documents have been added yet – focus on what the company is working on right now.)',
       '</context>',
-    ].join('\n');
+    ].filter((l) => l !== null).join('\n');
     const input = [
       `Person: ${it.name || p?.name || 'Unknown'}`,
       it.headline || p?.headline ? `LinkedIn headline: ${it.headline || p.headline}` : null,
@@ -906,8 +926,9 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       signals.length ? `\nWhat we already know from LinkedIn:\n${signals.map((s) => `- ${s.title}${s.text ? `: ${clip(s.text, 200)}` : ''}`).join('\n')}` : null,
     ].filter((x) => x != null).join('\n');
     const r = await ai.researchStart({
-      instructions, input, schema: RESEARCH_SCHEMA, name: 'prospect_research',
+      instructions, input, schema: criteria ? RESEARCH_CRITERIA_SCHEMA : RESEARCH_SCHEMA, name: 'prospect_research',
       mockResult: () => ({
+        ...(criteria ? { criteria_check: mockCriteriaCheck(criteria, company) } : {}),
         identity: { confidence: 'high', note: 'Name, title and company match the LinkedIn profile.' },
         summary: `${it.name} is ${it.headline || 'working'}${company ? ` at ${company}` : ''}. Test mode – no real web search was made.`,
         company: { name: company || 'Example AB', website: 'https://example.com', what_they_do: 'Makes software for B2B sales teams.' },
@@ -918,11 +939,39 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         openers: [`Saw that ${company || 'you'} are growing the sales team – how are you thinking about filling the new reps' calendars?`, 'Your talk on cold outreach hit home – what has worked best for you lately?'],
       }),
     });
-    const row = await db.get(`INSERT INTO person_research (person_key, person_name, company, status, response_id, result, sources, error, provider, model, created_by, finished_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+    const row = await db.get(`INSERT INTO person_research (person_key, person_name, company, status, response_id, result, sources, error, provider, model, created_by, finished_at, criteria)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING *`,
     [it.person_key, it.name || '', company, r.status, r.responseId || null, r.data ? JSON.stringify(r.data) : null, r.sources ? JSON.stringify(r.sources) : null,
-      r.error || null, r.provider || 'chatgpt', r.model || null, user || '', r.status === 'running' ? null : new Date().toISOString()]);
+      r.error || null, r.provider || 'chatgpt', r.model || null, user || '', r.status === 'running' ? null : new Date().toISOString(), criteria]);
     return publicResearch(row);
+  }
+
+  /**
+   * Checks the people on a list against the company criteria on the web: starts a research for everyone who has no
+   * research yet against the current criteria (fresh, running or done). Starts are spread out so one call stays short.
+   */
+  async function checkList({ listId, user, timeBudgetMs = 40000 }) {
+    const criteria = await getCompanyCriteria();
+    if (!criteria) throw httpError(400, 'Add company criteria under Context first – the check looks for signals that the company meets them.');
+    const { items } = await get(listId);
+    const t0 = Date.now();
+    const todo = [];
+    let skipped = 0;
+    for (const it of items) {
+      const last = await db.get(`SELECT status, criteria, created_at FROM person_research WHERE person_key = $1 AND status <> 'failed' ORDER BY id DESC LIMIT 1`, [it.key]);
+      const fresh = last && last.criteria === criteria && (last.status === 'running' || Date.now() - new Date(last.created_at).getTime() < RESEARCH_FRESH_DAYS * 86400e3);
+      if (fresh) skipped++; else todo.push(it);
+    }
+    const started = {};
+    const errors = [];
+    let left = 0;
+    for (let k = 0; k < todo.length; k += 4) {
+      if (Date.now() - t0 > timeBudgetMs) { left = todo.length - k; break; }
+      await Promise.all(todo.slice(k, k + 4).map(async (it) => {
+        try { started[it.id] = await research({ itemId: it.id, user }); } catch (err) { errors.push(`${it.name}: ${err.message}`); if (err.status === 400) throw err; }
+      }));
+    }
+    return { started: Object.keys(started).length, skipped, left, research: started, errors };
   }
 
   /** The state of a research; asks OpenAI while it's still running. */
@@ -1144,7 +1193,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getCompanyCriteria, saveCompanyCriteria, suggestCompanyCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
+  return { build, latest, get, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, checkList, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getCompanyCriteria, saveCompanyCriteria, suggestCompanyCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;
@@ -1179,7 +1228,28 @@ function cleanResearch(v, key = '') {
 }
 function publicResearch(r) {
   return { id: r.id, status: r.status, result: r.result ? cleanResearch(asJson(r.result)) : null, sources: r.sources ? asJson(r.sources) : [], error: r.error,
-    provider: r.provider, model: r.model, createdAt: r.created_at, finishedAt: r.finished_at, createdBy: r.created_by };
+    provider: r.provider, model: r.model, createdAt: r.created_at, finishedAt: r.finished_at, createdBy: r.created_by, criteria: r.criteria || '' };
+}
+/** Instructions for checking the company against the user's company criteria during the web research. */
+function criteriaCheckRule(criteria) {
+  return [
+    '',
+    'The seller has also set criteria for which companies are relevant to talk to (below). Check the person\'s current company against each criterion: search the web for signals that show whether it meets it – the company website, news, press releases, job ads, the LinkedIn company page, company registers, reports, interviews.',
+    'Fill in criteria_check: one item per criterion (criterion: the criterion in short; status: "met", "not_met" or "unclear"; evidence: the signal you found, with when; source_url: where you found it, or "" if unclear). Only use "met" or "not_met" when you found evidence; otherwise "unclear" and say what you could not find.',
+    'overall: "strong" if the important criteria are met, "partial" if some are met and none clearly fails, "weak" if an important criterion clearly is not met, "unknown" if you found too little. summary: one or two sentences on what the signals say about the fit.',
+    'Signals the company sends (growth, hiring for certain roles, new markets, problems they talk about) count as evidence when they point to a criterion.',
+    '<company_criteria>', criteria, '</company_criteria>',
+  ].join('\n');
+}
+function mockCriteriaCheck(criteria, company) {
+  const lines = criteria.split('\n').map((l) => l.replace(/^[-*•]\s*/, '').trim()).filter(Boolean).slice(0, 8);
+  return {
+    overall: 'partial',
+    summary: `Test mode – no real web search. ${company || 'The company'} looks like it meets some of the criteria.`,
+    items: lines.map((l, i) => ({ criterion: l, status: i === 0 ? 'met' : i === lines.length - 1 && lines.length > 2 ? 'not_met' : 'unclear',
+      evidence: i === 0 ? 'The company website describes this.' : i === lines.length - 1 && lines.length > 2 ? 'A news article says otherwise.' : 'Nothing found on the web.',
+      source_url: i === 0 || (i === lines.length - 1 && lines.length > 2) ? 'https://example.com/about' : '' })),
+  };
 }
 /** Research findings as text for the message prompt (uncertain identity: company facts only). */
 function researchText(raw) {
@@ -1190,6 +1260,7 @@ function researchText(raw) {
     rs.summary ? `Summary: ${clip(rs.summary, 500)}` : null,
     rs.company?.what_they_do ? `Company: ${rs.company.name || ''} – ${clip(rs.company.what_they_do, 300)}` : null,
     ...findings.slice(0, 6).map((f) => `- ${f.date ? `${f.date} · ` : ''}${f.title}: ${clip(f.detail, 300)} (relevance: ${clip(f.relevance, 200)})`),
+    rs.criteria_check?.overall ? `Fit with the company criteria (web check): ${rs.criteria_check.overall} – ${clip(rs.criteria_check.summary, 300)}` : null,
     rs.openers?.length ? `Possible openers:\n${rs.openers.slice(0, 3).map((o) => `- ${clip(o, 300)}`).join('\n')}` : null,
   ].filter(Boolean).join('\n');
 }
@@ -1218,6 +1289,28 @@ const RESEARCH_SCHEMA = {
       },
     },
     openers: { type: 'array', items: { type: 'string' } },
+  },
+};
+
+const RESEARCH_CRITERIA_SCHEMA = {
+  ...RESEARCH_SCHEMA,
+  required: [...RESEARCH_SCHEMA.required, 'criteria_check'],
+  properties: {
+    ...RESEARCH_SCHEMA.properties,
+    criteria_check: {
+      type: 'object', additionalProperties: false, required: ['overall', 'summary', 'items'],
+      properties: {
+        overall: { type: 'string', enum: ['strong', 'partial', 'weak', 'unknown'] },
+        summary: { type: 'string' },
+        items: {
+          type: 'array',
+          items: {
+            type: 'object', additionalProperties: false, required: ['criterion', 'status', 'evidence', 'source_url'],
+            properties: { criterion: { type: 'string' }, status: { type: 'string', enum: ['met', 'not_met', 'unclear'] }, evidence: { type: 'string' }, source_url: { type: 'string' } },
+          },
+        },
+      },
+    },
   },
 };
 

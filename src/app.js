@@ -875,6 +875,10 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { today } = await getCtx(req.tenantId);
     res.json(await today.research({ itemId: toId(req.params.id), user: req.user }));
   }));
+  app.post('/api/v3/today/lists/:id/check', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    res.json(await today.checkList({ listId: toId(req.params.id), user: req.user }));
+  }));
   app.get('/api/v3/research/:id', wrap(async (req, res) => {
     const { today } = await getCtx(req.tenantId);
     res.json(await today.researchStatus(toId(req.params.id)));

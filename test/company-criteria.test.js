@@ -30,7 +30,7 @@ test('company criteria: saved under Context and used by a search only when asked
       const { ai } = await getCtx(1);
       if (ai.spied) return;
       const orig = ai.generateJSON;
-      ai.generateJSON = (o) => { systems.push({ name: o.name, system: o.system }); return orig(o); };
+      ai.generateJSON = (o) => { systems.push({ name: o.name, system: o.system, prompt: o.prompt }); return orig(o); };
       ai.spied = true;
     };
 
@@ -70,5 +70,48 @@ test('company criteria: saved under Context and used by a search only when asked
     assert.match(picks.system, /company_criteria>\n- SaaS companies in Sweden/);
     assert.match(picks.system, /Apply them strictly/);
     assert.equal((await call('/api/v3/today?source=discover', { cookie })).body.list.company_criteria, true);
+
+    // Web check: ChatGPT looks for signals that each company meets the criteria.
+    const listId = on.body.list.id;
+    const n = on.body.items.length;
+    assert.ok(n >= 1);
+    const c1 = await call(`/api/v3/today/lists/${listId}/check`, { cookie, body: {} });
+    assert.equal(c1.status, 200, JSON.stringify(c1.body));
+    assert.equal(c1.body.started, n);
+    const first = Object.values(c1.body.research)[0];
+    assert.equal(first.status, 'completed');
+    assert.equal(first.result.criteria_check.overall, 'partial');
+    assert.equal(first.result.criteria_check.items.length, 3);
+    assert.equal(first.result.criteria_check.items[0].status, 'met');
+    assert.equal(first.criteria, text);
+    // Already checked against these criteria: nothing new is started.
+    const c2 = await call(`/api/v3/today/lists/${listId}/check`, { cookie, body: {} });
+    assert.equal(c2.body.started, 0);
+    assert.equal(c2.body.skipped, n);
+    let list = (await call(`/api/v3/today?list=${listId}`, { cookie })).body;
+    assert.ok(list.items.every((i) => i.research && i.research.criteriaCurrent));
+
+    // The next list knows the result of the web check.
+    await spy();
+    systems.length = 0;
+    await call('/api/v3/today/build', { cookie, body: { source: 'discover', prompt: 'Find CEOs in Sweden', companyCriteria: true } });
+    const rank = systems.find((x) => x.name === 'today_picks');
+    assert.ok(rank, 'ranked again');
+    assert.match(rank.prompt, /Web check of the company against the company criteria \(\d{4}-\d\d-\d\d\): partial/);
+
+    // New criteria: the old checks are out of date and the check runs again.
+    await call('/api/v3/company-criteria', { method: 'PUT', cookie, body: { text: '- Fintech companies\n- Over 1000 employees' } });
+    list = (await call(`/api/v3/today?list=${listId}`, { cookie })).body;
+    assert.ok(list.items.every((i) => i.research && !i.research.criteriaCurrent));
+    const c3 = await call(`/api/v3/today/lists/${listId}/check`, { cookie, body: {} });
+    assert.equal(c3.body.started, n);
+    assert.equal(Object.values(c3.body.research)[0].result.criteria_check.items.length, 2);
+
+    // Without criteria the check is refused and an ordinary research has no criteria check.
+    await call('/api/v3/company-criteria', { method: 'PUT', cookie, body: { text: '' } });
+    assert.equal((await call(`/api/v3/today/lists/${listId}/check`, { cookie, body: {} })).status, 400);
+    const plain = await call(`/api/v3/today/items/${on.body.items[0].id}/research`, { cookie, body: {} });
+    assert.equal(plain.status, 200);
+    assert.equal(plain.body.result.criteria_check, undefined);
   } finally { server.close(); }
 });
