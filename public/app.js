@@ -1016,6 +1016,7 @@ $$('[data-cd-filter]').forEach((b) => b.addEventListener('click', () => {
 const V3_PAGES = {
   inbox: { section: 'page-inbox', load: () => openInbox(), all: true },
   cooldown: { section: 'page-cooldown', load: () => loadCooldown(), all: true },
+  flows: { section: 'page-flows', load: () => loadFlows(), all: true },
   watched: { section: 'page-watched', load: () => loadWatched() },
   newcontacts: { section: 'page-newcontacts', load: () => openNewContacts() },
   context: { section: 'page-context', load: () => loadContext() },
@@ -1394,6 +1395,255 @@ $('#v3-discover').addEventListener('submit', (e) => {
   buildV3List();
 });
 $('#v3-discover-suggest').addEventListener('click', suggestDiscover);
+
+// ---------------- Outreach flows (two LinkedIn messages per person, approved by the user) ----------------
+const fl = { flows: [], accounts: [], id: null, data: null, cand: [], sel: new Set(), offset: 0, total: 0, busy: false };
+async function loadFlows() {
+  fl.id = null;
+  $('#fl-overview').hidden = false; $('#fl-detail').hidden = true;
+  try {
+    const d = await api('/v3/flows');
+    fl.flows = d.flows; fl.accounts = d.accounts || [];
+    $('#fl-new-sender').innerHTML = fl.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name || a.id)}</option>`).join('');
+    renderFlowList();
+  } catch (err) { $('#fl-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; }
+}
+function renderFlowList() {
+  if (!fl.flows.length) { $('#fl-list').innerHTML = '<div class="tl-empty">No flows yet. Click <strong>New flow</strong>, pick the people and approve the messages.</div>'; return; }
+  $('#fl-list').innerHTML = `<div class="fl-list">${fl.flows.map((f) => `<button type="button" class="fl-row panel" data-fl-open="${f.id}">
+      <div><strong>${esc(f.name)}</strong><div class="muted small">From ${esc(f.sender_account_name)} · message 2 after ${f.followup_days} days · created ${fmtDate(f.created_at)}</div></div>
+      <div class="fl-counts"><span class="chip neutral">${f.people} ${f.people === 1 ? 'person' : 'people'}</span>${f.new + f.drafted ? `<span class="chip warn">${f.new + f.drafted} to approve</span>` : ''}${f.approved ? `<span class="chip ok">${f.approved} approved</span>` : ''}${f.replied ? `<span class="chip info">${f.replied} replied</span>` : ''}</div>
+    </button>`).join('')}</div>`;
+  $$('[data-fl-open]').forEach((b) => b.addEventListener('click', () => openFlow(Number(b.dataset.flOpen))));
+}
+$('#fl-new-btn').addEventListener('click', () => {
+  if (!fl.accounts.length) { toast('Connect a LinkedIn account first (LinkedIn Setup).', true); return; }
+  $('#fl-new').hidden = false; $('#fl-new [name=name]').focus();
+});
+$('#fl-new-cancel').addEventListener('click', () => { $('#fl-new').hidden = true; });
+$('#fl-new').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    const { flow } = await api('/v3/flows', { body: { name: f.name.value, senderAccountId: f.senderAccountId.value, followupDays: Number(f.followupDays.value), goal: f.goal.value } });
+    f.reset(); f.hidden = true;
+    openFlow(flow.id, { pick: true });
+  } catch (err) { toast(err.message, true); }
+});
+$('#fl-back').addEventListener('click', (e) => { e.preventDefault(); loadFlows(); });
+
+async function openFlow(id, { pick = false } = {}) {
+  fl.id = id; fl.sel = new Set();
+  $('#fl-overview').hidden = true; $('#fl-detail').hidden = false;
+  $('#fl-people').innerHTML = '<div class="tl-empty">Loading…</div>';
+  $('#fl-notice').innerHTML = '';
+  window.scrollTo(0, 0);
+  try {
+    fl.data = await api(`/v3/flows/${id}`);
+    const f = fl.data.flow;
+    const sf = $('#fl-settings-form');
+    sf.name.value = f.name; sf.followupDays.value = f.followup_days; sf.goal.value = f.goal || '';
+    $('#fl-pick').open = pick || !fl.data.people.length;
+    renderFlow();
+    if ($('#fl-pick').open) loadCandidates(true);
+  } catch (err) { $('#fl-people').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; }
+}
+$('#fl-pick').addEventListener('toggle', () => { if ($('#fl-pick').open && !fl.cand.length) loadCandidates(true); });
+const FL_STATUS = {
+  new: () => '<span class="chip neutral">Not written yet</span>',
+  drafted: () => '<span class="chip warn">Suggestion – edit or approve</span>',
+  failed: (p) => `<span class="chip bad">Needs attention</span>${p.error ? ` <span class="small error">${esc(p.error)}</span>` : ''}`,
+  approved: (p) => (p.msg1?.status === 'scheduled' && p.msg1.scheduled_for && new Date(p.msg1.scheduled_for) > new Date(Date.now() + 60e3)
+    ? `<span class="chip warn">Approved</span> <span class="muted small">message 1 goes out ${fmtDateTime(p.msg1.scheduled_for)} (sending schedule)</span>`
+    : '<span class="chip warn">Approved</span> <span class="muted small">message 1 is in the sending queue</span>'),
+  waiting: (p) => `<span class="chip ok">Message 1 sent</span> <span class="muted small">${fmtDateTime(p.msg1?.sent_at)} · message 2 ${p.message2 ? `goes out ${fmtDate(p.step2_due_at)} if no reply` : '– none'}</span>`,
+  followup: () => '<span class="chip ok">Message 1 sent</span> <span class="muted small">no reply – message 2 is in the sending queue</span>',
+  done: (p) => `<span class="chip ok">Done</span> <span class="muted small">${p.msg2?.sent_at ? `message 2 sent ${fmtDateTime(p.msg2.sent_at)}` : 'message 1 sent, no follow-up'}</span>`,
+  replied: () => '<span class="chip info">Replied</span> <span class="muted small">message 2 was not sent – the conversation is in the <a href="#" data-v3-go="inbox">Inbox</a></span>',
+};
+const flEditable = (p) => ['new', 'drafted', 'failed'].includes(p.status);
+function renderFlow() {
+  const { flow: f, people } = fl.data;
+  $('#fl-name').textContent = f.name;
+  $('#fl-meta').textContent = `From ${f.sender_account_name} · ${people.length} ${people.length === 1 ? 'person' : 'people'} · message 2 after ${f.followup_days} days if they haven't replied`;
+  const toWrite = people.filter((p) => p.status === 'new' || (p.status === 'failed' && !p.message1));
+  const toApprove = people.filter((p) => (p.status === 'drafted' || p.status === 'failed') && p.message1);
+  const queued = people.filter((p) => p.status === 'approved' || p.status === 'followup');
+  $('#fl-bulk').innerHTML = [
+    toWrite.length ? `<button class="primary" id="fl-write-all"${fl.busy ? ' disabled' : ''}>Write suggestions for ${toWrite.length === people.length ? 'all' : 'the remaining'} ${toWrite.length}</button>` : '',
+    toApprove.length ? `<button class="${toWrite.length ? '' : 'primary'}" id="fl-approve-all"${fl.busy ? ' disabled' : ''}>Approve all ${toApprove.length} suggestions</button>` : '',
+    queued.length ? `<button class="ghost" id="fl-send-now"${fl.busy ? ' disabled' : ''}>Send the queue now (${queued.length})</button>` : '',
+  ].join('');
+  if ($('#fl-write-all')) $('#fl-write-all').addEventListener('click', () => flWriteAll(toWrite));
+  if ($('#fl-approve-all')) $('#fl-approve-all').addEventListener('click', () => flApproveAll(toApprove));
+  if ($('#fl-send-now')) $('#fl-send-now').addEventListener('click', flSendNow);
+  if (!people.length) { $('#fl-people').innerHTML = '<div class="tl-empty">No people yet. Pick them under <strong>Add people</strong> above.</div>'; return; }
+  $('#fl-people').innerHTML = people.map((p) => flCard(p, f)).join('');
+  bindFlowCards();
+  bindV3Links();
+}
+function flCard(p, f) {
+  const ed = flEditable(p);
+  const box = (n, text, label, rows) => (ed
+    ? `<label class="fl-msg"><span class="v3-label">${label}</span><textarea rows="${rows}" data-fl-text="${p.id}" data-n="${n}" maxlength="1900" placeholder="${p.status === 'new' ? 'Click “Write suggestion”…' : ''}">${esc(text || '')}</textarea><span class="counter" data-fl-count="${p.id}-${n}">${(text || '').length} characters</span></label>`
+    : `<div class="fl-msg"><span class="v3-label">${label}</span><div class="txt">${text ? esc(text) : '<span class="muted">– no message 2 –</span>'}</div></div>`);
+  return `<article class="v3-card fl-card" data-fl-person="${p.id}">
+    <div class="v3-card-head">
+      ${personPic(p.name, p.picture, '')}
+      <div class="v3-who">
+        <div class="pr-name">${tlLink(p.profile_url, esc(p.name || 'Unknown'))}</div>
+        <div class="pr-title">${esc(p.headline || '')}</div>
+        <div class="pr-meta">${(FL_STATUS[p.status] || FL_STATUS.new)(p)}</div>
+      </div>
+    </div>
+    ${p.history_note ? `<div class="v3-history-note">🗂 ${esc(p.history_note)}</div>` : ''}
+    ${p.status === 'new' ? '' : `${box(1, p.message1, 'Message 1', 5)}${box(2, p.message2, `Message 2 – after ${f.followup_days} days if no reply (leave empty for none)`, 3)}`}
+    <div class="pr-actions">${ed ? `${p.message1 ? `<button class="small primary" data-fl-approve="${p.id}">Approve</button><button class="small" data-fl-save="${p.id}">Save changes</button>` : ''}<button class="small${p.message1 ? ' ghost' : ' primary'}" data-fl-gen="${p.id}">${p.message1 ? 'Write again' : 'Write suggestion'}</button>` : ''}
+      <button class="small ghost danger" data-fl-remove="${p.id}">${['waiting', 'followup'].includes(p.status) ? 'Stop follow-up' : ['done', 'replied'].includes(p.status) ? '' : 'Remove'}</button></div>
+  </article>`;
+}
+const flTexts = (pid) => {
+  const t = $$(`[data-fl-text="${pid}"]`);
+  return { message1: t.find((x) => x.dataset.n === '1')?.value ?? '', message2: t.find((x) => x.dataset.n === '2')?.value ?? '' };
+};
+function flReplace(person) {
+  const i = fl.data.people.findIndex((x) => x.id === person.id);
+  if (i >= 0) fl.data.people[i] = person;
+}
+function bindFlowCards() {
+  $$('[data-fl-text]').forEach((t) => t.addEventListener('input', () => { $(`[data-fl-count="${t.dataset.flText}-${t.dataset.n}"]`).textContent = `${t.value.length} characters`; }));
+  $$('[data-fl-remove]').forEach((b) => { if (!b.textContent.trim()) b.remove(); });
+  $$('[data-fl-gen]').forEach((b) => b.addEventListener('click', async () => {
+    const pid = Number(b.dataset.flGen);
+    const p = fl.data.people.find((x) => x.id === pid);
+    if (p.message1 && !confirm('Replace both messages with a new suggestion?')) return;
+    b.disabled = true; b.textContent = 'Reading your conversation…';
+    try { flReplace((await api(`/v3/flows/${fl.id}/people/${pid}/generate`, { body: {} })).person); } catch (err) { toast(err.message, true); }
+    renderFlow();
+  }));
+  $$('[data-fl-save]').forEach((b) => b.addEventListener('click', async () => {
+    const pid = Number(b.dataset.flSave);
+    try { flReplace((await api(`/v3/flows/${fl.id}/people/${pid}`, { method: 'PUT', body: flTexts(pid) })).person); toast('Saved'); renderFlow(); } catch (err) { toast(err.message, true); }
+  }));
+  $$('[data-fl-approve]').forEach((b) => b.addEventListener('click', async () => {
+    const pid = Number(b.dataset.flApprove);
+    b.disabled = true;
+    try { flReplace((await api(`/v3/flows/${fl.id}/people/${pid}/approve`, { body: flTexts(pid) })).person); renderFlow(); flSendNow({ quiet: true }); } catch (err) { toast(err.message, true); b.disabled = false; }
+  }));
+  $$('[data-fl-remove]').forEach((b) => b.addEventListener('click', async () => {
+    const pid = Number(b.dataset.flRemove);
+    const p = fl.data.people.find((x) => x.id === pid);
+    if (!confirm(['waiting', 'followup'].includes(p.status) ? `Stop the follow-up to ${p.name}? Message 2 will not be sent.` : `Remove ${p.name} from the flow?`)) return;
+    try { await api(`/v3/flows/${fl.id}/people/${pid}`, { method: 'DELETE' }); openFlow(fl.id); } catch (err) { toast(err.message, true); }
+  }));
+}
+async function flWriteAll(list) {
+  fl.busy = true; renderFlow();
+  let done = 0; let failed = 0;
+  const queue = [...list];
+  const note = () => { $('#fl-notice').innerHTML = `<span class="spinner"></span> Writing suggestions… ${done + failed} of ${list.length}${failed ? ` (${failed} failed)` : ''}`; };
+  note();
+  // Three at a time: each one reads the LinkedIn conversation and asks the AI.
+  await Promise.all([0, 1, 2].map(async () => {
+    while (queue.length && fl.id) {
+      const p = queue.shift();
+      try { flReplace((await api(`/v3/flows/${fl.id}/people/${p.id}/generate`, { body: {} })).person); done++; } catch (err) { failed++; p.error = err.message; }
+      note();
+      if (fl.data) $('#fl-people').innerHTML = fl.data.people.map((x) => flCard(x, fl.data.flow)).join('');
+    }
+  }));
+  fl.busy = false;
+  $('#fl-notice').innerHTML = `${done} ${done === 1 ? 'suggestion' : 'suggestions'} written${failed ? `, ${failed} failed – try “Write suggestion” on them again` : ''}. Read through, edit where needed and approve.`;
+  if (fl.id) openFlow(fl.id).then(() => { $('#fl-pick').open = false; });
+}
+async function flApproveAll(list) {
+  if (!confirm(`Approve and send ${list.length} message sequences? Message 1 goes out now (within the sending schedule), message 2 after ${fl.data.flow.followup_days} days to those who haven't replied.`)) return;
+  const texts = Object.fromEntries(list.map((p) => [p.id, flTexts(p.id)])); // what is in the boxes now, edits included
+  fl.busy = true; renderFlow();
+  let ok = 0; const errs = [];
+  for (const p of list) {
+    try { flReplace((await api(`/v3/flows/${fl.id}/people/${p.id}/approve`, { body: texts[p.id].message1 ? texts[p.id] : {} })).person); ok++; } catch (err) { errs.push(`${p.name}: ${err.message}`); }
+  }
+  fl.busy = false;
+  renderFlow();
+  if (errs.length) toast(errs[0], true);
+  await flSendNow({ quiet: true });
+  $('#fl-notice').innerHTML = `${ok} approved.${errs.length ? ` ${errs.length} could not be approved.` : ''}`;
+}
+async function flSendNow({ quiet = false } = {}) {
+  if (!quiet) { fl.busy = true; renderFlow(); }
+  try {
+    const d = await api(`/v3/flows/${fl.id}/send`, { body: {} });
+    fl.data = { flow: d.flow, people: d.people };
+    const s = d.sent || {};
+    if (!s.open) $('#fl-notice').innerHTML = 'Outside the sending schedule right now – the messages go out automatically when it opens.';
+    else if (!quiet || s.sent || s.limited) $('#fl-notice').innerHTML = `${s.sent || 0} sent now${s.limited ? ` · ${s.limited} wait for LinkedIn's daily limit` : ''}${s.waiting ? ` · ${s.waiting} still in the queue (sent automatically every 10 minutes)` : ''}.`;
+  } catch (err) { toast(err.message, true); }
+  fl.busy = false;
+  renderFlow();
+}
+
+// Picking people from the sender's connections.
+let flSearchTimer = null;
+async function loadCandidates(reset) {
+  if (reset) { fl.offset = 0; fl.cand = []; }
+  const q = $('#fl-q').value.trim();
+  try {
+    const d = await api(`/v3/flows/${fl.id}/candidates?q=${encodeURIComponent(q)}&offset=${fl.offset}&talked=${$('#fl-talked').checked ? 1 : 0}`);
+    fl.cand = reset ? d.people : fl.cand.concat(d.people);
+    fl.total = d.total; fl.offset = d.offset + d.people.length;
+    renderCandidates();
+  } catch (err) { $('#fl-cand').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; }
+}
+function renderCandidates() {
+  if (!fl.cand.length) {
+    $('#fl-cand').innerHTML = `<div class="tl-empty">${$('#fl-q').value || $('#fl-talked').checked ? 'Nobody matches.' : 'No connections synced for this LinkedIn account yet – they are fetched in the background under New Contacts.'}</div>`;
+  } else {
+    $('#fl-cand').innerHTML = fl.cand.map((c) => `<label class="fl-cand-row${c.in_this ? ' is-in' : ''}">
+        <input type="checkbox" value="${esc(c.key)}"${c.in_this ? ' disabled checked' : fl.sel.has(c.key) ? ' checked' : ''}>
+        ${personPic(c.name, c.picture, 'sm')}
+        <span class="fl-cand-who"><strong>${esc(c.name || 'Unknown')}</strong><span class="muted small">${esc(c.headline || '')}</span></span>
+        <span class="fl-cand-tags">${c.in_this ? '<span class="chip neutral">In this flow</span>' : ''}${c.in_flow && !c.in_this ? `<span class="chip warn">In “${esc(c.in_flow)}”</span>` : ''}${c.conversation_at ? `<span class="chip info">Conversation ${fmtDate(c.conversation_at)}</span>` : ''}${c.last_sent ? `<span class="chip neutral">Last sent ${fmtDate(c.last_sent)}</span>` : ''}</span>
+      </label>`).join('');
+    $$('#fl-cand input[type=checkbox]:not([disabled])').forEach((x) => x.addEventListener('change', () => { x.checked ? fl.sel.add(x.value) : fl.sel.delete(x.value); flSelCount(); }));
+  }
+  $('#fl-more').hidden = fl.offset >= fl.total;
+  $('#fl-more').textContent = `Show more (${fl.total - fl.offset} left)`;
+  flSelCount();
+}
+function flSelCount() {
+  $('#fl-add').disabled = !fl.sel.size;
+  $('#fl-add').textContent = fl.sel.size ? `Add ${fl.sel.size} selected` : 'Add selected';
+}
+$('#fl-q').addEventListener('input', () => { clearTimeout(flSearchTimer); flSearchTimer = setTimeout(() => loadCandidates(true), 300); });
+$('#fl-talked').addEventListener('change', () => loadCandidates(true));
+$('#fl-more').addEventListener('click', () => loadCandidates(false));
+$('#fl-sel-page').addEventListener('click', () => {
+  $$('#fl-cand input[type=checkbox]:not([disabled])').forEach((x) => { x.checked = true; fl.sel.add(x.value); });
+  flSelCount();
+});
+$('#fl-add').addEventListener('click', async () => {
+  try {
+    const r = await api(`/v3/flows/${fl.id}/people`, { body: { keys: [...fl.sel] } });
+    toast(`${r.added} added${r.skipped ? ` (${r.skipped} already in the flow)` : ''}`);
+    fl.sel = new Set();
+    fl.data = await api(`/v3/flows/${fl.id}`);
+    renderFlow();
+    loadCandidates(true);
+  } catch (err) { toast(err.message, true); }
+});
+$('#fl-settings-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    fl.data = await api(`/v3/flows/${fl.id}`, { method: 'PUT', body: { name: f.name.value, followupDays: Number(f.followupDays.value), goal: f.goal.value } });
+    toast('Saved'); renderFlow();
+  } catch (err) { toast(err.message, true); }
+});
+$('#fl-delete').addEventListener('click', async () => {
+  if (!confirm('Delete this flow? Messages that are still waiting in the queue are not sent. Messages already sent stay sent.')) return;
+  try { await api(`/v3/flows/${fl.id}`, { method: 'DELETE' }); loadFlows(); } catch (err) { toast(err.message, true); }
+});
 
 // ---------------- Engaged now (people engaging with LinkedIn posts about the Context's topics) ----------------
 function engagedTopics() { return $('#v3-engaged-topics').value.split('\n').map((t) => t.trim()).filter(Boolean).slice(0, 6); }

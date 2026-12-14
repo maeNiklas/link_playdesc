@@ -1097,7 +1097,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
+  return { build, latest, get, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;

@@ -91,6 +91,7 @@
         <button data-v3-nav="task-activity"><span class="sq c-green">AC</span>Activity</button>
         <button data-v3-nav="task-discover"><span class="sq c-teal">FP</span>Find new people</button>
         <button data-v3-nav="task-engaged"><span class="sq c-orange">EN</span>Engaged now</button>
+        <button data-v3-nav="flows"><span class="sq c-red">OF</span>Outreach flows</button>
         <div class="nav-section">Conversations</div>
         <button data-v3-nav="inbox"><span class="sq c-blue">IN</span><span class="nav-count" id="nav-inbox-count" hidden></span>Inbox</button>
         <button data-v3-nav="cooldown"><span class="sq c-cyan">CD</span><span class="nav-count muted-count" id="nav-cooldown-count" hidden></span>Cool down</button>
@@ -232,6 +233,58 @@
           <div class="ib-layout">
             <div class="ib-list" id="ib-list"><div class="tl-empty">Loading…</div></div>
             <div class="ib-thread" id="ib-thread"><div class="tl-empty">Choose a conversation to read it and reply.</div></div>
+          </div>
+        </section>
+
+        <section id="page-flows" class="v3-page" hidden>
+          <div id="fl-overview">
+            <div class="page-head row-head">
+              <div>
+                <h1>Outreach flows</h1>
+                <p class="muted">Pick several of your LinkedIn connections and send each of them two messages: the first builds on what you have talked about before and what you can help them with, the second goes out a few days later – only if they haven't replied. You see a suggestion for every person and can edit or just approve it.</p>
+              </div>
+              <button id="fl-new-btn" class="primary">New flow</button>
+            </div>
+            <form id="fl-new" class="panel fl-form" hidden>
+              <h3>New flow</h3>
+              <label>Name <input name="name" maxlength="120" placeholder="E.g. Warm contacts – December"></label>
+              <label>Send from <select name="senderAccountId" id="fl-new-sender"></select></label>
+              <label>Message 2 after <span class="fl-inline"><input name="followupDays" type="number" min="1" max="30" value="5"> days, if they haven't replied</span></label>
+              <label>Instructions for the AI <span class="muted small">(optional)</span><textarea name="goal" rows="3" maxlength="1500" placeholder="E.g. Offer a 20-minute demo. Mention our new LinkedIn integration. Keep it informal."></textarea></label>
+              <div class="row"><button type="submit" class="primary">Create and pick people</button><button type="button" class="ghost" id="fl-new-cancel">Cancel</button></div>
+            </form>
+            <div id="fl-list"><div class="tl-empty">Loading…</div></div>
+          </div>
+          <div id="fl-detail" hidden>
+            <a href="#" class="back-link" id="fl-back">← All flows</a>
+            <div class="page-head row-head">
+              <div>
+                <h1 id="fl-name"></h1>
+                <p class="muted" id="fl-meta"></p>
+              </div>
+              <button class="danger small" id="fl-delete">Delete flow</button>
+            </div>
+            <details class="panel fl-settings" id="fl-settings">
+              <summary>Settings: follow-up and instructions for the AI</summary>
+              <form id="fl-settings-form" class="fl-form">
+                <label>Name <input name="name" maxlength="120"></label>
+                <label>Message 2 after <span class="fl-inline"><input name="followupDays" type="number" min="1" max="30"> days, if they haven't replied</span></label>
+                <label>Instructions for the AI <textarea name="goal" rows="3" maxlength="1500" placeholder="E.g. Offer a 20-minute demo."></textarea></label>
+                <div class="row"><button type="submit" class="small primary">Save</button><span class="muted small">Applies to messages written after you save.</span></div>
+              </form>
+            </details>
+            <details class="panel fl-pick" id="fl-pick">
+              <summary><strong>Add people</strong> <span class="muted small">– from the sender's LinkedIn connections</span></summary>
+              <div class="toolbar fl-pick-bar">
+                <input type="search" id="fl-q" placeholder="Search name or title">
+                <label class="check"><input type="checkbox" id="fl-talked"> Only people I have a conversation with</label>
+              </div>
+              <div id="fl-cand" class="fl-cand"></div>
+              <div class="row fl-pick-actions"><button type="button" class="small" id="fl-sel-page">Select all shown</button><button type="button" class="small ghost" id="fl-more" hidden>Show more</button><span class="spacer"></span><button type="button" class="primary" id="fl-add" disabled>Add selected</button></div>
+            </details>
+            <div class="fl-bulk row" id="fl-bulk"></div>
+            <div class="notice" id="fl-notice"></div>
+            <div id="fl-people"></div>
           </div>
         </section>
 

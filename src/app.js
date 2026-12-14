@@ -106,7 +106,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json({ customers: out });
   }));
   async function sendQueued(ctx, timeBudgetMs) {
-    const r = { messages: await ctx.prospects.sendScheduled({ timeBudgetMs }) };
+    const r = {};
+    // Outreach flows: move people along (message 2 is queued when its day comes and the person hasn't replied).
+    try { r.flows = await ctx.flows.tick(); } catch (err) { r.flowsError = err.message; }
+    r.messages = await ctx.prospects.sendScheduled({ timeBudgetMs });
+    try { r.flowsAfter = await ctx.flows.tick({ limit: 0 }); } catch (err) { r.flowsError = err.message; }
     try { r.accepted = await ctx.outreach.deliverHeld(); } catch (err) { r.acceptedError = err.message; }
     // Replies to the inbox (each account at most every 20 minutes – list_inbox costs credits).
     try { r.inbox = await ctx.inbox.sync({ ifStale: true, timeBudgetMs: 10000 }); } catch (err) { r.inboxError = err.message; }
@@ -711,6 +715,61 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined });
     if (source === 'discover') data.criteria = await today.getCriteria();
     res.json({ ...data, scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
+  }));
+  // ---------- Outreach flows: two LinkedIn messages per person, approved by the user ----------
+  app.get('/api/v3/flows', wrap(async (req, res) => {
+    const { flows, connections } = await getCtx(req.tenantId);
+    res.json({ flows: await flows.list(), accounts: await connections.linkedinAccounts().catch(() => []) });
+  }));
+  app.post('/api/v3/flows', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    const b = req.body || {};
+    res.json({ flow: await flows.create({ name: b.name, senderAccountId: b.senderAccountId, followupDays: b.followupDays, goal: b.goal, user: req.user }) });
+  }));
+  app.get('/api/v3/flows/:id', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    res.json(await flows.get(toId(req.params.id)));
+  }));
+  app.put('/api/v3/flows/:id', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    const b = req.body || {};
+    res.json(await flows.update(toId(req.params.id), { name: b.name, followupDays: b.followupDays, goal: b.goal }));
+  }));
+  app.delete('/api/v3/flows/:id', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    await flows.remove(toId(req.params.id));
+    res.json({ ok: true });
+  }));
+  app.get('/api/v3/flows/:id/candidates', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    res.json(await flows.candidates(toId(req.params.id), { q: req.query.q, offset: req.query.offset, talked: req.query.talked === '1' }));
+  }));
+  app.post('/api/v3/flows/:id/people', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    res.json(await flows.addPeople(toId(req.params.id), (req.body || {}).keys));
+  }));
+  app.delete('/api/v3/flows/:id/people/:pid', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    res.json(await flows.removePerson(toId(req.params.id), toId(req.params.pid)));
+  }));
+  app.post('/api/v3/flows/:id/people/:pid/generate', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    res.json({ person: await flows.generate(toId(req.params.id), toId(req.params.pid)) });
+  }));
+  app.put('/api/v3/flows/:id/people/:pid', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    const b = req.body || {};
+    res.json({ person: await flows.savePerson(toId(req.params.id), toId(req.params.pid), { message1: b.message1, message2: b.message2 }) });
+  }));
+  app.post('/api/v3/flows/:id/people/:pid/approve', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    const b = req.body || {};
+    res.json({ person: await flows.approve(toId(req.params.id), toId(req.params.pid), { message1: b.message1, message2: b.message2, user: req.user }) });
+  }));
+  app.post('/api/v3/flows/:id/send', wrap(async (req, res) => {
+    const { flows } = await getCtx(req.tenantId);
+    const r = await flows.sendNow();
+    res.json({ ...r, ...(await flows.get(toId(req.params.id))) });
   }));
   // Engaged now: the topics to search LinkedIn posts for, and the scan (run before the list is built).
   app.get('/api/v3/engaged', wrap(async (req, res) => {

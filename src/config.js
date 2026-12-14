@@ -20,6 +20,7 @@ const { createStripeClient, createMockStripe } = require('./stripe');
 const { createBillingService } = require('./billing');
 const { createViewersService } = require('./viewers');
 const { createTodayService } = require('./today');
+const { createFlowsService } = require('./flows');
 const { createLinkedinConnectService } = require('./linkedinConnect');
 
 /** Parses APP_USERS, e.g. "Niklas:secret;Lisa:other". */
@@ -178,7 +179,8 @@ function makeContextFactory(config) {
     });
     const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
       activityMinScore: () => prospects.activityMinScore(), noteMax, excludedKeys: (keys) => inbox.excludedKeys(keys) });
-    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox };
+    const flows = createFlowsService({ db, ai, today, prospects, schedule, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
+    return { db, rootDb, tenants, tenant: t, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox, flows };
   }
 
   async function getCtx(tenantId = 1) {

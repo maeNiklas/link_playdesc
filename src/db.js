@@ -340,6 +340,42 @@ const SCHEMA = `
     UNIQUE (person_key, post_url, kind)
   );
   CREATE INDEX IF NOT EXISTS topic_engagements_at ON topic_engagements (detected_at);
+  -- Outreach flows: two LinkedIn messages per person (message 2 only if no reply after followup_days)
+  CREATE TABLE IF NOT EXISTS flows (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    sender_account_id TEXT NOT NULL,
+    sender_account_name TEXT NOT NULL DEFAULT '',
+    followup_days INTEGER NOT NULL DEFAULT 5,
+    goal TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  );
+  -- status: new, drafted, failed, approved (message 1 queued), waiting (for the follow-up date), followup (message 2 queued), done, replied
+  CREATE TABLE IF NOT EXISTS flow_people (
+    id SERIAL PRIMARY KEY,
+    flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+    person_key TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    headline TEXT NOT NULL DEFAULT '',
+    picture TEXT NOT NULL DEFAULT '',
+    profile_url TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'new',
+    message1 TEXT NOT NULL DEFAULT '',
+    message2 TEXT NOT NULL DEFAULT '',
+    history_note TEXT,
+    provider TEXT,
+    error TEXT,
+    msg1_id INTEGER REFERENCES prospect_messages(id) ON DELETE SET NULL,
+    msg2_id INTEGER REFERENCES prospect_messages(id) ON DELETE SET NULL,
+    step2_due_at TIMESTAMPTZ,
+    drafted_at TIMESTAMPTZ,
+    approved_at TIMESTAMPTZ,
+    approved_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (flow_id, person_key)
+  );
+  CREATE INDEX IF NOT EXISTS flow_people_status ON flow_people (status, step2_due_at);
   CREATE TABLE IF NOT EXISTS person_profiles (
     profile_url TEXT PRIMARY KEY,
     data JSONB NOT NULL,
