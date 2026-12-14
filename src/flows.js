@@ -243,9 +243,38 @@ function createFlowsService({ db, ai, today, prospects, schedule, contextText, l
     return (await get(id)).people.find((x) => x.id === pid);
   }
 
+  // ---------- Replies stop everything that is still waiting ----------
+  /** A reply the inbox has already picked up (no LinkedIn call): the person wrote to the account after `since`. */
+  async function inboxReply({ accountId, accountName, profileUrl, name, since }) {
+    const r = await db.get(`SELECT MAX(last_inbound_at) AS at FROM inbox_threads
+      WHERE (account_id = $1 OR lower(account_name) = lower($2)) AND last_inbound_at > $5
+        AND (profile_url = $3 OR ($4 <> '' AND lower(name) = lower($4)))`, [accountId, accountName || '', profileUrl || '', String(name || ''), since]);
+    return r?.at || null;
+  }
+  /**
+   * Called right before a queued message is sent: has the recipient replied since it was queued (for message 2:
+   * since message 1 was sent)? Checks the inbox first, then reads the LinkedIn conversation.
+   */
+  async function replyCheck(m) {
+    const fp = await db.get(`SELECT p.*, m1.sent_at AS m1_sent_at FROM flow_people p LEFT JOIN prospect_messages m1 ON m1.id = p.msg1_id
+      WHERE p.msg1_id = $1 OR p.msg2_id = $1 LIMIT 1`, [m.id]);
+    const since = new Date(fp && fp.msg2_id === m.id && fp.m1_sent_at ? fp.m1_sent_at : m.created_at);
+    const markReplied = async () => { if (fp) await db.run("UPDATE flow_people SET status = 'replied' WHERE id = $1", [fp.id]); };
+    const fromInbox = await inboxReply({ accountId: m.sender_account_id, accountName: m.sender_account_name, profileUrl: m.profile_url, name: m.person_name, since });
+    if (fromInbox) { await markReplied(); return { ok: true, replied: true, at: fromInbox }; }
+    const convo = await today.conversationWith(m.sender_account_id, m.profile_url);
+    if (!convo.ok) return { ok: false, replied: false };
+    const reply = convo.messages.find((x) => !x.fromUs && x.at && x.at > since);
+    if (reply) { await markReplied(); return { ok: true, replied: true, at: reply.at }; }
+    return { ok: true, replied: false };
+  }
+
   // ---------- Moving people through the flow (runs with the send cron) ----------
   async function tick({ now = new Date(), limit = 20 } = {}) {
     const out = { waiting: 0, replied: 0, followups: 0, done: 0, failed: 0 };
+    // A queued message that was stopped because the person replied → the person has replied.
+    out.replied += await db.run(`UPDATE flow_people SET status = 'replied' WHERE status IN ('approved', 'followup')
+      AND (msg1_id IN (SELECT id FROM prospect_messages WHERE status = 'stopped') OR msg2_id IN (SELECT id FROM prospect_messages WHERE status = 'stopped'))`);
     // Message 1 sent → wait for the follow-up date. Message 1 failed → show the error, the user can approve again.
     const sent1 = await db.all(`SELECT p.id, p.flow_id, m.status, m.sent_at, m.error, f.followup_days FROM flow_people p
       JOIN prospect_messages m ON m.id = p.msg1_id JOIN flows f ON f.id = p.flow_id
@@ -257,6 +286,15 @@ function createFlowsService({ db, ai, today, prospects, schedule, contextText, l
       } else {
         await db.run("UPDATE flow_people SET status = 'failed', error = $2 WHERE id = $1", [r.id, r.error || 'Message 1 was not sent.']);
         out.failed++;
+      }
+    }
+    // A reply the inbox has picked up stops the flow at once (also before the follow-up date).
+    const waiting = await db.all(`SELECT p.id, p.name, p.profile_url, m.sent_at, m.sender_account_id, m.sender_account_name FROM flow_people p
+      JOIN prospect_messages m ON m.id = p.msg1_id WHERE p.status = 'waiting'`);
+    for (const w of waiting) {
+      if (await inboxReply({ accountId: w.sender_account_id, accountName: w.sender_account_name, profileUrl: w.profile_url, name: w.name, since: w.sent_at })) {
+        await db.run("UPDATE flow_people SET status = 'replied' WHERE id = $1 AND status = 'waiting'", [w.id]);
+        out.replied++;
       }
     }
     // Follow-up date reached: stop if they replied, otherwise queue message 2.
@@ -300,7 +338,7 @@ function createFlowsService({ db, ai, today, prospects, schedule, contextText, l
     return { sent, moved };
   }
 
-  return { list, create, update, remove, get, candidates, addPeople, removePerson, generate, savePerson, approve, tick, sendNow };
+  return { list, create, update, remove, get, candidates, addPeople, removePerson, generate, savePerson, approve, tick, sendNow, replyCheck };
 }
 
 module.exports = { createFlowsService };

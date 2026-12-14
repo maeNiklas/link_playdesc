@@ -64,7 +64,7 @@ function inviteRule(max = INVITE_NOTE_MAX) {
   return `At most ${max - 20} characters (the hard limit on LinkedIn for this account is ${max}).`;
 }
 
-function createProspectsService({ db, linkup, ai, listAccounts, schedule = null, noteMax = async () => INVITE_NOTE_MAX, log = console.log }) {
+function createProspectsService({ db, linkup, ai, listAccounts, schedule = null, noteMax = async () => INVITE_NOTE_MAX, replyCheck = null, log = console.log }) {
   // ---------- Context documents ----------
   async function listDocs() {
     return db.all('SELECT id, name, content, enabled, created_by, updated_by, created_at, updated_at, length(content) AS size FROM context_docs ORDER BY id');
@@ -608,6 +608,18 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
     for (const m of rows) {
       if (Date.now() - t0 > timeBudgetMs) break;
       if (limited.has(`${m.sender_account_id}:${m.mode}`)) continue;
+      // A message written in advance is never sent to someone who has replied since it was queued.
+      if (m.mode === 'message' && replyCheck) {
+        let r;
+        try { r = await replyCheck(m); } catch (err) { r = { ok: false, error: err.message }; }
+        if (r.replied) {
+          const n = await db.run("UPDATE prospect_messages SET status = 'stopped', error = $2 WHERE id = $1 AND status = 'scheduled'",
+            [m.id, `Not sent – ${m.person_name || 'the recipient'} replied${r.at ? ` on ${new Date(r.at).toISOString().slice(0, 10)}` : ''}.`]);
+          if (n) { out.stopped = (out.stopped || 0) + 1; log(`Scheduled message ${m.id} to ${m.person_name} stopped: they replied`); }
+          continue;
+        }
+        if (!r.ok) { out.unchecked = (out.unchecked || 0) + 1; continue; } // couldn't read the conversation – try again on the next run
+      }
       const claimed = await db.run("UPDATE prospect_messages SET status = 'sending' WHERE id = $1 AND status = 'scheduled'", [m.id]);
       if (!claimed) continue;
       try { await deliver(m, m.text, m.sent_by, 'draft', { keepOnLimit: true }); out.sent++; }

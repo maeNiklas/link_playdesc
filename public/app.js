@@ -1497,7 +1497,7 @@ function flCard(p, f) {
       </div>
     </div>
     ${p.history_note ? `<div class="v3-history-note">🗂 ${esc(p.history_note)}</div>` : ''}
-    ${p.status === 'new' ? '' : `${box(1, p.message1, 'Message 1', 5)}${box(2, p.message2, `Message 2 – after ${f.followup_days} days if no reply (leave empty for none)`, 3)}`}
+    ${p.status === 'new' ? '' : `${box(1, p.message1, 'Message 1', 5)}${box(2, p.message2, `Message 2 – after ${f.followup_days} days, only if no reply${ed ? ' (leave empty for none)' : ''}`, 3)}`}
     <div class="pr-actions">${ed ? `${p.message1 ? `<button class="small primary" data-fl-approve="${p.id}">Approve</button><button class="small" data-fl-save="${p.id}">Save changes</button>` : ''}<button class="small${p.message1 ? ' ghost' : ' primary'}" data-fl-gen="${p.id}">${p.message1 ? 'Write again' : 'Write suggestion'}</button>` : ''}
       <button class="small ghost danger" data-fl-remove="${p.id}">${['waiting', 'followup'].includes(p.status) ? 'Stop follow-up' : ['done', 'replied'].includes(p.status) ? '' : 'Remove'}</button></div>
   </article>`;
