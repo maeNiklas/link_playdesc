@@ -936,3 +936,14 @@ details.v3-limits > p { margin-top: 0; }
 .v3-tools > .v3-signals[open] { order: 0; }
 .v3-tools > .pr-actions { margin: 0 0 0 auto; }
 @media (max-width: 600px) { .v3-tools > .pr-actions { margin-left: 0; flex-basis: 100%; } }
+
+/* Today's hard limits per account */
+.v3-heat .day-meter { gap: 6px; }
+.cap-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: baseline; font-size: 12.5px; }
+.cap-row .day-meter-bar { grid-column: 1 / -1; height: 6px; }
+.cap-name { color: #374151; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap-num strong { font-size: 14px; }
+.cap-week { font-size: 11.5px; color: var(--muted); }
+.cap-week.error { color: var(--bad); }
+.cap-row.full .cap-name { color: var(--bad); }
+.cap-week { grid-column: 1 / -1; }

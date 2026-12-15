@@ -784,14 +784,27 @@ function applyNoteMax() {
 // ---------------- How hot each LinkedIn account is, and quarantine ----------------
 let heatTimer = null;
 /** Sent today against the hard limit of 50 connection requests and messages. */
+// The hard limits per account today: connection requests (also per week), messages, search profiles – and comments,
+// reactions and posts once there are any.
+const CAP_SHORT = { invite: 'Connection requests', message: 'Messages', search: 'Search profiles', engage: 'Comments & reactions', post: 'Posts' };
 function dayMeter(t) {
-  if (!t) return '';
-  const pct = Math.min(100, Math.round((t.sent / (t.limit || 1)) * 100));
-  const full = t.left <= 0;
-  return `<div class="day-meter${full ? ' full' : ''}">
-    <div class="day-meter-head"><span class="day-meter-label">Sent today</span><span class="day-meter-num"><strong>${t.sent}</strong><span class="muted">/${t.limit}</span></span></div>
-    <div class="day-meter-bar" role="meter" aria-valuemin="0" aria-valuemax="${t.limit}" aria-valuenow="${t.sent}" aria-label="Connection requests and messages sent today"><i style="width:${pct}%" class="${pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : 'ok'}"></i></div>
-    <div class="small ${full ? 'error' : 'muted'}">${full ? '<strong>Daily limit reached</strong> – the rest goes out after midnight' : `<strong>${t.left} left</strong> today · resets at midnight`}${t.queued ? ` · ${t.queued} queued` : ''}</div>
+  if (!t || !t.caps) return '';
+  const rows = Object.entries(t.caps).filter(([k, c]) => ['invite', 'message', 'search'].includes(k) || c.sent > 0).map(([k, c]) => {
+    const weekFull = c.weekLimit && c.week >= c.weekLimit;
+    const full = c.left <= 0;
+    const pct = Math.min(100, Math.round((c.sent / (c.limit || 1)) * 100));
+    const tone = full || pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : 'ok';
+    return `<div class="cap-row${full ? ' full' : ''}" title="${esc(full ? (weekFull ? `Weekly limit of ${c.weekLimit} reached` : 'Daily limit reached – more after midnight') : `${c.left} ${c.label} left today`)}">
+      <span class="cap-name">${esc(CAP_SHORT[k] || c.label)}</span>
+      <span class="cap-num"><strong>${c.sent}</strong><span class="muted">/${c.limit}</span></span>
+      <span class="day-meter-bar" role="meter" aria-valuemin="0" aria-valuemax="${c.limit}" aria-valuenow="${c.sent}" aria-label="${esc(c.label)} today"><i style="width:${pct}%" class="${tone}"></i></span>
+      ${c.weekLimit ? `<span class="cap-week${weekFull ? ' error' : ''}">${weekFull ? 'Weekly limit reached' : 'Last 7 days'}: ${c.week}/${c.weekLimit}</span>` : ''}
+    </div>`;
+  }).join('');
+  const anyFull = Object.values(t.caps).some((c) => c.left <= 0);
+  return `<div class="day-meter${anyFull ? ' full' : ''}">
+    <div class="day-meter-head"><span class="day-meter-label">Today's limits</span><span class="small muted">resets at midnight${t.queued ? ` · ${t.queued} queued` : ''}</span></div>
+    ${rows}
   </div>`;
 }
 const HEAT_RING = { cool: '#16a34a', warm: '#eab308', hot: '#f97316', overheated: '#dc2626' };
@@ -839,7 +852,8 @@ async function loadHeat() {
     const d = await api('/v3/heat');
     if (!d.accounts.length) { box.hidden = true; return; }
     $('#v3-heat-cap').textContent = d.perMinute;
-    $('#v3-heat-daily').textContent = d.dailyWrites;
+    const c = d.caps || {};
+    $('#v3-heat-daily').textContent = c.invite ? `${c.invite.day} connection requests (${c.invite.week} a week), ${c.message.day} messages, ${c.search.day.toLocaleString('en-US')} search profiles, ${c.engage.day} comments/reactions and ${c.post.day} posts a day` : '';
     $('#v3-heat-updated').textContent = `Updated ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
     const open = new Set($$('#v3-heat-list details[open]').map((x) => x.closest('.heat-card').dataset.id));
     $('#v3-heat-list').innerHTML = d.accounts.map(heatCard).join('');

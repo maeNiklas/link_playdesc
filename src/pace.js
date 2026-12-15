@@ -12,9 +12,11 @@ const KIND = {
   listInbox: 'inbox', getConversationFor: 'inbox', getConversation: 'inbox', listConnections: 'inbox', checkConnectionFor: 'inbox', checkConnection: 'inbox', getMe: 'inbox',
   getViewers: 'other', getFeed: 'other', getProfilePosts: 'other', getProfileComments: 'other', getProfileReactions: 'other',
   getPostReactions: 'other', getPostComments: 'other', getCompany: 'other',
+  // Writing on LinkedIn beyond messages and invitations – playdesc doesn't do this today, but if it ever does, the daily caps apply.
+  commentPost: 'engage', reactPost: 'engage', likePost: 'engage', createPost: 'post',
 };
 /** Methods whose first argument is the LinkedIn account; the others act as the main account. */
-const FIRST_ARG_ACCOUNT = new Set(['inviteFor', 'sendMessageFor', 'getProfile', 'searchPeopleFor', 'searchPosts', 'searchCompanies', 'listInbox', 'getConversationFor',
+const FIRST_ARG_ACCOUNT = new Set(['commentPost', 'reactPost', 'likePost', 'createPost', 'inviteFor', 'sendMessageFor', 'getProfile', 'searchPeopleFor', 'searchPosts', 'searchCompanies', 'listInbox', 'getConversationFor',
   'listConnections', 'checkConnectionFor', 'getMe', 'getViewers', 'getFeed', 'getProfilePosts', 'getProfileComments', 'getProfileReactions', 'getPostReactions', 'getPostComments', 'getCompany']);
 
 /** A rolling 24 hours, per account. Invitations and messages are measured against the account's plan (limits.js). */
@@ -30,7 +32,19 @@ const MAX_WAIT_MS = 12000; // how long a call may wait for a free slot before it
 const HOUR_SAFE = 200; // calls in an hour that count as a full hour
 const BURST_SAFE = 100; // calls in 10 minutes that count as a full burst
 const SETTING_KEY = 'linkedin_quarantine';
-const DAILY_WRITES = 50; // connection requests and messages together, per LinkedIn account and day – nothing more goes out
+/**
+ * playdesc's hard limits per connected LinkedIn account. "day" is the calendar day in the sending schedule's time zone,
+ * "week" the last 7 days. When a limit is reached nothing more of that kind is done from the account – also in test mode.
+ */
+const DAILY_CAPS = {
+  message: { day: 50, label: 'messages and InMails', unit: 'sent' }, // 30–50 a day
+  invite: { day: 100, week: 150, label: 'connection requests', unit: 'sent' }, // 80–100 a day on a paid account, max ~150 a week
+  search: { day: 1000, label: 'profiles from searches', unit: 'profiles' }, // ~1,000 profiles a day
+  engage: { day: 100, label: 'comments and reactions', unit: 'done' }, // ~100 a day
+  post: { day: 2, label: 'posts', unit: 'published' }, // 1–2 a day
+};
+const SEARCH_PER_QUERY = 1000; // max profiles per search
+const WRITE_KINDS = new Set(['invite', 'message', 'engage', 'post']);
 const { startOfDay } = require('./limits');
 
 const LEVELS = [
@@ -53,19 +67,32 @@ const isThrottle = (err) => err && !err.paced && (err.status === 429 || /RATE_LI
 const isRestriction = (err) => err && !err.paced && /restrict|checkpoint|captcha|verify your (identity|account)|suspend|temporarily (blocked|limited)/i.test(`${err.code} ${err.subCode} ${err.message}`);
 
 function createPaceService({ db, enforce = true, perMinute = PER_MINUTE, writesPerMinute = WRITES_PER_MINUTE, maxWaitMs = MAX_WAIT_MS, jitter = true,
-  dailyWrites = DAILY_WRITES, timezone = async () => 'Europe/Stockholm', log = console.log }) {
+  caps = DAILY_CAPS, timezone = async () => 'Europe/Stockholm', log = console.log }) {
   /** Midnight today in the account owner's time zone. */
   async function todayStart(now = new Date()) {
     let tz = 'Europe/Stockholm';
     try { tz = (await timezone()) || tz; } catch { /* default */ }
     return startOfDay(now, tz);
   }
-  /** Connection requests and messages sent (or on their way) today, per account. */
-  async function sentToday(ids) {
+  /** What each account has used of the hard limits: { [id]: { [kind]: { day, week } } }. Failed calls don't count; searches count profiles. */
+  async function capUsage(ids) {
     if (!ids.length) return {};
-    const rows = await db.all(`SELECT account_id AS id, COUNT(*)::int AS n FROM linkedin_calls
-      WHERE account_id = ANY($1::text[]) AND kind IN ('invite', 'message') AND ok IS NOT FALSE AND at >= $2 GROUP BY account_id`, [ids, await todayStart()]);
-    return Object.fromEntries(rows.map((r) => [r.id, r.n]));
+    const rows = await db.all(`SELECT account_id AS id, kind,
+        COALESCE(SUM(CASE WHEN kind = 'search' THEN units ELSE 1 END) FILTER (WHERE at >= $2), 0)::int AS day,
+        COALESCE(SUM(CASE WHEN kind = 'search' THEN units ELSE 1 END), 0)::int AS week
+      FROM linkedin_calls WHERE account_id = ANY($1::text[]) AND kind = ANY($3::text[]) AND ok IS NOT FALSE AND at > now() - interval '7 days'
+      GROUP BY account_id, kind`, [ids, await todayStart(), Object.keys(caps)]);
+    const out = {};
+    for (const r of rows) (out[r.id] = out[r.id] || {})[r.kind] = { day: r.day, week: r.week };
+    return out;
+  }
+  /** Each limit for one account: used, left and (if any) the week. */
+  function capsFor(used = {}) {
+    return Object.fromEntries(Object.entries(caps).map(([kind, c]) => {
+      const u = used[kind] || { day: 0, week: 0 };
+      const left = Math.max(0, Math.min(c.day - u.day, c.week ? c.week - u.week : Infinity));
+      return [kind, { label: c.label, unit: c.unit, sent: u.day, limit: c.day, left, ...(c.week ? { week: u.week, weekLimit: c.week } : {}) }];
+    }));
   }
   async function quarantines() {
     const row = await db.get('SELECT value FROM settings WHERE key = $1', [SETTING_KEY]).catch(() => null);
@@ -97,13 +124,19 @@ function createPaceService({ db, enforce = true, perMinute = PER_MINUTE, writesP
     if (q) {
       throw paceError(423, `This LinkedIn account is in quarantine until ${new Date(q.until).toISOString().slice(0, 16).replace('T', ' ')} UTC${q.reason ? ` (${q.reason})` : ''} – nothing is done on LinkedIn from it until then. End the quarantine on the home page if you want to start again.`);
     }
-    const write = kind === 'invite' || kind === 'message';
-    if (write) {
-      // The hard daily limit: at most 50 connection requests and messages a day per account – always, also in test mode.
-      const n = (await sentToday([accountId]))[accountId] || 0;
-      if (n >= dailyWrites) {
-        const e = paceError(429, `The daily limit of ${dailyWrites} connection requests and messages for this LinkedIn account is reached (${n} sent today). Nothing more goes out until tomorrow.`);
+    const write = WRITE_KINDS.has(kind);
+    const cap = caps[kind];
+    if (cap) {
+      // The hard limits per account – always, also in test mode.
+      const u = ((await capUsage([accountId]))[accountId] || {})[kind] || { day: 0, week: 0 };
+      if (u.day >= cap.day) {
+        const e = paceError(429, `The daily limit of ${cap.day} ${cap.label} for this LinkedIn account is reached (${u.day} today). Nothing more until tomorrow.`);
         e.daily = true;
+        throw e;
+      }
+      if (cap.week && u.week >= cap.week) {
+        const e = paceError(429, `The weekly limit of ${cap.week} ${cap.label} for this LinkedIn account is reached (${u.week} in the last 7 days). Nothing more until the oldest ones are a week old.`);
+        e.weekly = true;
         throw e;
       }
     }
@@ -134,6 +167,18 @@ function createPaceService({ db, enforce = true, perMinute = PER_MINUTE, writesP
     await db.run('UPDATE linkedin_calls SET ok = $2, units = $3, error = $4 WHERE id = $1', [id, ok, Math.max(0, units | 0), error ? String(error).slice(0, 500) : null]).catch(() => {});
   }
 
+  /** Never more profiles per search than 1,000 or than what is left of today's 1,000. */
+  async function limitSearch(method, args, accountId) {
+    const left = capsFor((await capUsage([accountId]))[accountId]).search.left;
+    const max = Math.max(1, Math.min(SEARCH_PER_QUERY, left));
+    const a = [...args];
+    // Without a number of its own, a search only gets one if what is left is less than a full search.
+    const clamp = (o, key) => (o && typeof o === 'object' ? { ...o, [key]: o[key] == null ? (max < SEARCH_PER_QUERY ? max : undefined) : Math.min(Number(o[key]) || max, max) } : o);
+    if (method === 'searchPeopleFor' || method === 'searchPosts') a[1] = clamp(a[1], 'count');
+    if (method === 'searchPeople') a[0] = clamp(a[0], 'limit');
+    return a;
+  }
+
   /** Wraps a LinkupAPI client: every LinkedIn call is gated, logged and – on throttling or a restriction – quarantines the account. */
   function wrap(client) {
     const out = { ...client };
@@ -143,6 +188,7 @@ function createPaceService({ db, enforce = true, perMinute = PER_MINUTE, writesP
         const accountId = FIRST_ARG_ACCOUNT.has(method) ? args[0] : client.accountId;
         if (!accountId) return client[method](...args);
         await gate(accountId, kind);
+        if (kind === 'search') args = await limitSearch(method, args, accountId);
         const id = await record(accountId, method, kind);
         try {
           const r = await client[method](...args);
@@ -152,7 +198,7 @@ function createPaceService({ db, enforce = true, perMinute = PER_MINUTE, writesP
           await finish(id, { ok: false, error: `${err.status || ''} ${err.code || ''} ${err.message || err}`.trim() });
           // LinkedIn's own daily limit for invitations and messages is handled where they are sent; anything else is a warning sign.
           if (isRestriction(err)) await quarantine(accountId, { hours: 48, reason: `LinkedIn reported a restriction: ${String(err.message).slice(0, 120)}`, by: 'playdesc (automatic)' }).catch(() => {});
-          else if (isThrottle(err) && kind !== 'invite' && kind !== 'message') await quarantine(accountId, { hours: 12, reason: 'LinkedIn said there were too many requests', by: 'playdesc (automatic)' }).catch(() => {});
+          else if (isThrottle(err) && !WRITE_KINDS.has(kind)) await quarantine(accountId, { hours: 12, reason: 'LinkedIn said there were too many requests', by: 'playdesc (automatic)' }).catch(() => {});
           throw err;
         }
       };
@@ -178,12 +224,12 @@ function createPaceService({ db, enforce = true, perMinute = PER_MINUTE, writesP
       WHERE account_id = ANY($1::text[]) AND ok = false AND at > now() - interval '24 hours' ORDER BY at DESC`, [ids]);
     const q = await quarantines();
     const now = Date.now();
-    const sent = await sentToday(ids);
+    const used = await capUsage(ids);
     const queuedRows = await db.all(`SELECT sender_account_id AS id, COUNT(*)::int AS n FROM prospect_messages
       WHERE status = 'scheduled' AND sender_account_id = ANY($1::text[]) GROUP BY sender_account_id`, [ids]).catch(() => []);
     const resetsAt = new Date((await todayStart()).getTime() + 86400e3).toISOString();
     return {
-      budgets: DAY_BUDGET, perMinute, writesPerMinute, dailyWrites,
+      budgets: DAY_BUDGET, perMinute, writesPerMinute, caps,
       accounts: accounts.map((a) => {
         const mine = rows.filter((r) => r.id === a.id);
         const sum = (f) => mine.reduce((s, r) => s + r[f], 0);
@@ -196,9 +242,7 @@ function createPaceService({ db, enforce = true, perMinute = PER_MINUTE, writesP
           if (inv) parts.unshift({ kind: 'invite', label: `connection requests – ${inv.label}`, used: inv.used, limit: inv.limit, unit: 'sent' });
           if (msg) parts.unshift({ kind: 'message', label: `messages – ${msg.label}`, used: msg.used, limit: msg.limit, unit: 'sent' });
         }
-        const today = { sent: sent[a.id] || 0, limit: dailyWrites, left: Math.max(0, dailyWrites - (sent[a.id] || 0)), queued: (queuedRows.find((r) => r.id === a.id) || {}).n || 0, resetsAt };
-        parts.unshift({ kind: 'daily', label: 'connection requests and messages today (playdesc\'s hard limit)', used: today.sent, limit: dailyWrites, unit: 'sent' });
-        // The hard daily limit isn't heat – reaching it is allowed, everything after it waits.
+        const today = { caps: capsFor(used[a.id]), queued: (queuedRows.find((r) => r.id === a.id) || {}).n || 0, resetsAt };
         const day = Math.max(0, ...parts.filter((p) => p.kind !== 'daily').map((p) => (p.limit ? p.used / p.limit : 0)));
         const hour = sum('hour') / HOUR_SAFE;
         const burst = sum('burst') / BURST_SAFE;
@@ -226,4 +270,4 @@ function createPaceService({ db, enforce = true, perMinute = PER_MINUTE, writesP
   return { wrap, gate, heat, quarantine, release, quarantines, LEVELS };
 }
 
-module.exports = { createPaceService, KIND, DAY_BUDGET, PER_MINUTE, WRITES_PER_MINUTE, DAILY_WRITES };
+module.exports = { createPaceService, KIND, DAY_BUDGET, PER_MINUTE, WRITES_PER_MINUTE, DAILY_CAPS, SEARCH_PER_QUERY };

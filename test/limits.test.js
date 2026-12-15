@@ -56,7 +56,7 @@ test('the home page shows what each account has sent against LinkedIn\'s limits'
     r = await call('/api/v3/limits/mock-account', { cookie, method: 'PUT', body: { plan: 'premium' } });
     a = r.body.accounts[0];
     assert.equal(a.plan, 'premium');
-    assert.deepEqual(a.invites.meters.map((m) => [m.period, m.used, m.limit]), [['day', 1, 100], ['week', 2, 200]]);
+    assert.deepEqual(a.invites.meters.map((m) => [m.period, m.used, m.limit]), [['day', 1, 100], ['week', 2, 150]]);
   } finally { server.close(); }
 });
 

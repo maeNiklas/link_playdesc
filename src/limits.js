@@ -4,9 +4,9 @@
 const PLANS = {
   premium: {
     label: 'Premium',
-    invites: [{ period: 'day', limit: 100, label: 'today' }, { period: 'week', limit: 200, label: 'last 7 days' }],
+    invites: [{ period: 'day', limit: 100, label: 'today' }, { period: 'week', limit: 150, label: 'last 7 days' }],
     messages: [{ period: 'day', limit: 50, label: 'today' }],
-    note: 'Up to 80–100 connection requests a day and about 200 a week. Notes up to 300 characters.',
+    note: 'Up to 80–100 connection requests a day and at most about 150 a week. Notes up to 300 characters.',
     noteMax: 300,
   },
   free: {

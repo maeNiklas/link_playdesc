@@ -108,34 +108,58 @@ test('pace in the app: the heat meter, quarantine by hand, and a message from a 
   } finally { server.close(); }
 });
 
-test('daily limit: at most N connection requests and messages a day per account, then nothing more goes out', async () => {
+test('hard limits per account: messages, connection requests (day and week), search profiles, comments and posts', async () => {
   const { server, getCtx } = await startServer();
   try {
     const { db, prospects } = await getCtx(1);
-    const pace = createPaceService({ db, enforce: false, dailyWrites: 3, jitter: false, timezone: async () => 'Europe/Stockholm', log: () => {} });
+    const caps = {
+      message: { day: 2, label: 'messages and InMails', unit: 'sent' },
+      invite: { day: 3, week: 4, label: 'connection requests', unit: 'sent' },
+      search: { day: 25, label: 'profiles from searches', unit: 'profiles' },
+      engage: { day: 1, label: 'comments and reactions', unit: 'done' },
+      post: { day: 1, label: 'posts', unit: 'published' },
+    };
+    const pace = createPaceService({ db, enforce: false, caps, jitter: false, timezone: async () => 'Europe/Stockholm', log: () => {} });
     let fail = false;
     const sent = [];
+    const counts = [];
     const client = pace.wrap({
       sendMessageFor: async (acc, url) => { if (fail) throw Object.assign(new Error('LinkedIn error'), { status: 500 }); sent.push(url); return {}; },
       inviteFor: async (acc, url) => { sent.push(url); return {}; },
+      searchPeopleFor: async (acc, params) => { counts.push(params.count); return Array.from({ length: Math.min(params.count || 20, 20) }, (_, k) => ({ k })); },
+      reactPost: async () => ({}),
+      createPost: async () => ({}),
       getProfile: async () => ({}),
     });
     await client.sendMessageFor('acc', 'a');
-    await client.inviteFor('acc', 'b');
     fail = true; await assert.rejects(client.sendMessageFor('acc', 'x')); fail = false; // a failed send doesn't count
-    await client.sendMessageFor('acc', 'c');
-    await assert.rejects(client.inviteFor('acc', 'd'), (e) => e.daily && e.paced && e.status === 429 && /daily limit of 3/.test(e.message));
-    await assert.rejects(client.sendMessageFor('acc', 'e'), (e) => e.daily);
+    await client.sendMessageFor('acc', 'b');
+    await assert.rejects(client.sendMessageFor('acc', 'c'), (e) => e.daily && e.paced && e.status === 429 && /daily limit of 2 messages/.test(e.message));
+    // Messages and connection requests have limits of their own.
+    await client.inviteFor('acc', 'i1'); await client.inviteFor('acc', 'i2'); await client.inviteFor('acc', 'i3');
+    await assert.rejects(client.inviteFor('acc', 'i4'), (e) => e.daily && /daily limit of 3 connection requests/.test(e.message));
+    // The week: one from earlier this week + 3 today = 4 → no more for another account that only sent last week.
+    for (let k = 0; k < 4; k++) await db.run("INSERT INTO linkedin_calls (account_id, method, kind, ok, at) VALUES ('wk', 'inviteFor', 'invite', true, now() - interval '3 days')");
+    await assert.rejects(client.inviteFor('wk', 'w1'), (e) => e.weekly && /weekly limit of 4/.test(e.message));
+    // Searches: profiles are counted, and a search never asks for more than what is left today.
+    await client.searchPeopleFor('acc', { keywords: 'x', count: 20 });
+    await client.searchPeopleFor('acc', { keywords: 'y', count: 20 });
+    assert.deepEqual(counts, [20, 5]);
+    await assert.rejects(client.searchPeopleFor('acc', { keywords: 'z' }), (e) => e.daily && /profiles from searches/.test(e.message));
+    await client.reactPost('acc', 'p'); await assert.rejects(client.reactPost('acc', 'p2'), (e) => e.daily);
+    await client.createPost('acc', 'hi'); await assert.rejects(client.createPost('acc', 'hi again'), (e) => e.daily);
     await client.getProfile('acc', 'p'); // reading still works
-    await client.sendMessageFor('other', 'f'); // each account has its own limit
-    assert.deepEqual(sent, ['a', 'b', 'c', 'f']);
+    await client.sendMessageFor('other', 'f'); // each account has its own limits
+    assert.deepEqual(sent, ['a', 'b', 'i1', 'i2', 'i3', 'f']);
     const h = await pace.heat({ accounts: [{ id: 'acc', name: 'A' }, { id: 'other', name: 'O' }] });
-    assert.deepEqual([h.accounts[0].today.sent, h.accounts[0].today.left, h.accounts[0].today.limit], [3, 0, 3]);
-    assert.deepEqual([h.accounts[1].today.sent, h.accounts[1].today.left], [1, 2]);
+    const c = h.accounts[0].today.caps;
+    assert.deepEqual([c.message.sent, c.message.left, c.message.limit], [2, 0, 2]);
+    assert.deepEqual([c.invite.sent, c.invite.left, c.invite.week, c.invite.weekLimit], [3, 0, 3, 4]);
+    assert.deepEqual([c.search.sent, c.search.left], [25, 0]);
+    assert.deepEqual([h.accounts[1].today.caps.message.sent, h.accounts[1].today.caps.message.left], [1, 1]);
     assert.ok(new Date(h.accounts[0].today.resetsAt) > new Date());
-    assert.notEqual(h.accounts[0].level, 'overheated'); // reaching the limit is allowed, it isn't heat
 
-    // In the app (limit 50): the 51st send of the day is queued for tomorrow instead of going out.
+    // In the app (50 messages a day): the 51st message of the day is queued for tomorrow instead of going out.
     for (let i = 0; i < 50; i++) await db.run("INSERT INTO linkedin_calls (account_id, method, kind, ok) VALUES ('mock-account', 'sendMessageFor', 'message', true)");
     const m = await db.get(`INSERT INTO prospect_messages (lookup_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status)
       VALUES (NULL, 'https://www.linkedin.com/in/connected-ola', 'Ola', 'https://www.linkedin.com/in/connected-ola', 'mock-account', 'Niklas', 'message', 'Hej Ola', 'draft') RETURNING id`);
@@ -143,6 +167,6 @@ test('daily limit: at most N connection requests and messages a day per account,
     assert.equal((await db.get('SELECT status FROM prospect_messages WHERE id = $1', [m.id])).status, 'scheduled');
     const { pace: appPace } = await getCtx(1);
     const t = (await appPace.heat({ accounts: [{ id: 'mock-account', name: 'N' }] })).accounts[0].today;
-    assert.deepEqual([t.sent, t.left, t.queued], [50, 0, 1]);
+    assert.deepEqual([t.caps.message.sent, t.caps.message.left, t.caps.invite.left, t.caps.invite.limit, t.queued], [50, 0, 100, 100, 1]);
   } finally { server.close(); }
 });

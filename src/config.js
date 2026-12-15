@@ -156,7 +156,7 @@ function makeContextFactory(config) {
     const allowed = async () => tenants.allowedAccounts((await tenants.get(t.id)) || t);
     // Every LinkedIn call is paced per account and blocked while the account is in quarantine (src/pace.js).
     const schedule = createScheduleService({ db });
-    // "Today" for the daily limit of 50 sends starts at midnight in the sending schedule's time zone.
+    // "Today" for the daily limits starts at midnight in the sending schedule's time zone.
     const pace = createPaceService({ db, enforce: !config.mock || process.env.PACE_ENFORCE === '1', timezone: async () => (await schedule.get()).timezone });
     const linkup = scopeLinkup(pace.wrap(baseLinkup(t, tenants)), allowed, t.main_account_id);
     const outreach = createOutreachService({ db, linkup, inviteExpiryDays: config.inviteExpiryDays, schedule });
