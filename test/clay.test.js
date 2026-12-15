@@ -31,6 +31,9 @@ test('Clay inputs: contact fields are matched to a function\'s inputs by name', 
   const { inputs, missing } = buildInputs(map, { ...erik, title: 'CEO' });
   assert.deepEqual(inputs, { full_name: 'Erik van Lund', company_domain: 'greenline.example', 'LinkedIn Profile': erik.profileUrl, first_name: 'Erik', last_name: 'van Lund', job_title: 'CEO', company_name: 'Greenline' });
   assert.deepEqual(missing, ['favourite_colour']);
+  // Clay's own "Work Email" routine: the company's LinkedIn page is left empty, never the person's
+  const work = mapInputs({ 'Full Name': {}, 'Company Domain': {}, 'Company Social Profile URL': {}, 'Social Profile URL': {}, 'Company Name': {}, 'Personal Email': {} });
+  assert.deepEqual(work.map((m) => m.field), ['name', 'domain', null, 'profileUrl', 'company', 'email']);
   // A plain name → schema map works too
   assert.equal(mapInputs({ linkedin_url: { type: 'string' } })[0].field, 'profileUrl');
 });

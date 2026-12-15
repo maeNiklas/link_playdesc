@@ -65,6 +65,7 @@ const FIELD_LABEL = { profileUrl: 'LinkedIn URL', name: 'Full name', first: 'Fir
 function fieldFor(input) {
   const n = `${input.name} ${input.label}`.toLowerCase().replace(/[\s-]+/g, '_');
   const name = input.name.toLowerCase().replace(/[\s-]+/g, '_');
+  if (/compan|organi[sz]ation|account/.test(name) && /linkedin|social|profile|_url$/.test(name)) return null; // the company's LinkedIn page – we only have the person's
   if (/linkedin|li_url|profile_url/.test(n)) return 'profileUrl';
   if (/e_?mail/.test(name)) return 'email';
   if (/first_?name|given_?name/.test(name)) return 'first';
