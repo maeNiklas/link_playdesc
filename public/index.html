@@ -119,37 +119,39 @@
       <header class="crumb"><span class="sq c-ink" id="v3-crumb-sq">H</span><span id="v3-crumb-label">Home</span></header>
     <main class="v3-main">
       <section id="v3-home">
-        <h1 class="v3-hello">Hi <span class="v3-first"></span>, what do you want to do?</h1>
+        <div class="v3-hello-row">
+          <h1 class="v3-hello">Hi <span class="v3-first"></span> 👋</h1>
+          <span class="muted">What do you want to do?</span>
+        </div>
         <div class="v3-tasks">
-          <button class="v3-task" data-v3-task="all">
-            <span class="sq c-sky big">★</span>
-            <span class="v3-task-title">Who should I work on today?</span>
-            <span class="muted">The 10–20 people most worth contacting right now, why – and a LinkedIn message to each.</span>
+          <button class="v3-task v3-hero" data-v3-task="all">
+            <span class="v3-hero-icon">★</span>
+            <span class="v3-task-text">
+              <span class="v3-task-title">Who should I work on today?</span>
+              <span class="v3-task-desc">The 10–20 people most worth contacting right now, why – and a LinkedIn message to each.</span>
+            </span>
+            <span class="v3-hero-go">Start <span aria-hidden="true">→</span></span>
           </button>
           <button class="v3-task" data-v3-task="viewers">
-            <span class="sq c-purple big">👀</span>
-            <span class="v3-task-title">Who viewed my profile?</span>
-            <span class="muted">Relevant people who looked at your LinkedIn profile.</span>
+            <span class="sq c-purple">👀</span>
+            <span class="v3-task-text"><span class="v3-task-title">Who viewed my profile?</span><span class="v3-task-desc">Relevant people who looked at your profile.</span></span>
           </button>
           <button class="v3-task" data-v3-task="activity">
-            <span class="sq c-green big">💬</span>
-            <span class="v3-task-title">Who is talking about what we do?</span>
-            <span class="muted">Watched contacts posting, commenting or reacting to things related to your Context.</span>
+            <span class="sq c-green">💬</span>
+            <span class="v3-task-text"><span class="v3-task-title">Who is talking about what we do?</span><span class="v3-task-desc">Contacts posting about what you do.</span></span>
           </button>
           <button class="v3-task" data-v3-task="discover">
-            <span class="sq c-teal big">🔎</span>
-            <span class="v3-task-title">Who should I reach out to next?</span>
-            <span class="muted">New people on LinkedIn who match the customers in your Context – found by search, ranked by the AI, with a connection request to each.</span>
+            <span class="sq c-teal">🔎</span>
+            <span class="v3-task-text"><span class="v3-task-title">Who should I reach out to next?</span><span class="v3-task-desc">New people who match your customers.</span></span>
           </button>
           <button class="v3-task" data-v3-task="engaged">
-            <span class="sq c-orange big">🔥</span>
-            <span class="v3-task-title">Who is engaged in my topics right now?</span>
-            <span class="muted">People who in the last 30 days wrote, commented on or liked LinkedIn posts about what your Context is about – what they did, why it matters to you, and a message to each.</span>
+            <span class="sq c-orange">🔥</span>
+            <span class="v3-task-text"><span class="v3-task-title">Who is engaged in my topics?</span><span class="v3-task-desc">Active in your topics the last 30 days.</span></span>
           </button>
         </div>
         <section class="v3-heat" id="v3-heat" hidden>
           <div class="v3-limits-head">
-            <h2>How hot is your LinkedIn account? <button type="button" class="info-btn" id="v3-heat-info-btn" aria-expanded="false" aria-controls="v3-heat-info" title="About LinkedIn limits and the risks">i</button></h2>
+            <h2>Your LinkedIn account <button type="button" class="info-btn" id="v3-heat-info-btn" aria-expanded="false" aria-controls="v3-heat-info" title="About LinkedIn limits and the risks">i</button></h2>
             <span class="small muted" id="v3-heat-updated"></span>
           </div>
           <div class="heat-info" id="v3-heat-info" role="region" aria-label="About LinkedIn limits and the risks" hidden>
@@ -160,17 +162,14 @@
             <p class="heat-info-quote">“I have personally used this kind of tool since 2022 and never had any problems.” <span class="muted">– Niklas, founder of playdesc</span></p>
             <p class="muted small">We take no responsibility for what happens to your LinkedIn account, but we have done everything we can to make sure it doesn't happen. Always be aware of these risks.</p>
           </div>
-          <p class="small muted">Everything playdesc does on LinkedIn counts – searches, profile visits, reading posts, messages and connection requests. playdesc never makes more than <span id="v3-heat-cap">20</span> LinkedIn calls a minute per account, never sends more than <span id="v3-heat-daily">50</span> connection requests and messages a day, and slows down by itself. If LinkedIn pushes back, the account goes into quarantine automatically.</p>
+          <p class="small muted v3-heat-sub">Max <span id="v3-heat-cap">20</span> LinkedIn calls a minute and <span id="v3-heat-daily">50</span> sends a day per account · automatic quarantine if LinkedIn pushes back.</p>
           <div id="v3-heat-list"></div>
         </section>
-        <section class="v3-limits" id="v3-limits" hidden>
-          <div class="v3-limits-head">
-            <h2>Daily sending limits</h2>
-            <span class="small muted" id="v3-limits-tz"></span>
-          </div>
+        <details class="v3-limits" id="v3-limits" hidden>
+          <summary><span><strong>LinkedIn's limits for your plan</strong> <span class="small muted">– connection requests and messages per day and week</span></span><span class="small muted" id="v3-limits-tz"></span></summary>
           <p class="small muted">LinkedIn limits how many connection requests and messages each account can send. Going over them can get the account restricted. The numbers are what playdesc has sent from each account.</p>
           <div id="v3-limits-list"></div>
-        </section>
+        </details>
         <p class="small muted v3-foot admin-only">Built from your <a href="#" data-v3-go="context">Context</a>, <a href="#" data-v3-go="watched">watched contacts</a>, profile viewers and <a href="#" data-v3-go="newcontacts">new connections</a>. Connect LinkedIn under <a href="#" data-v3-go="linkedin">LinkedIn Setup</a> and the AI under <a href="#" data-v3-go="settings">Settings</a>.</p>
       </section>
 

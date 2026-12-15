@@ -433,12 +433,6 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .chooser-cards { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
 .v3 .main { background: #fff; }
 .v3-main { max-width: 900px; width: 100%; padding: 20px 18px 60px; }
-.v3-hello { font-size: 22px; margin: 4px 0 20px; }
-.v3-tasks { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; }
-.v3-task { white-space: normal; min-width: 0; font: inherit; color: inherit; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; padding: 18px; background: #fff; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; transition: border-color .15s, box-shadow .15s; }
-.v3-task:hover { border-color: var(--sky); box-shadow: 0 0 0 3px rgba(56, 189, 248, .2); }
-.v3-task:first-child { grid-column: 1 / -1; border-color: var(--sky); }
-.v3-task-title { font-size: 17px; font-weight: 600; }
 .v3-foot { margin-top: 18px; }
 .v3-back { margin-bottom: 10px; }
 .v3-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
@@ -830,3 +824,62 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .day-meter-bar { height: 12px; border-radius: 999px; background: var(--hover); overflow: hidden; }
 .day-meter-bar i { display: block; height: 100%; border-radius: 999px; }
 .day-meter-bar i.ok { background: var(--ok); } .day-meter-bar i.warn { background: #eab308; } .day-meter-bar i.bad { background: var(--bad); }
+
+/* ---------- Home: compact ---------- */
+.v3-hello-row { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
+.v3-hello { font-size: 22px; margin: 0; letter-spacing: -.01em; }
+.v3-tasks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.v3-task { white-space: normal; min-width: 0; font: inherit; color: inherit; display: flex; align-items: flex-start; gap: 10px; text-align: left; padding: 12px; background: #fff;
+  border: 1px solid var(--border); border-radius: 12px; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.v3-task:hover { border-color: var(--sky); box-shadow: 0 6px 18px -10px rgba(2, 132, 199, .45); transform: translateY(-1px); }
+.v3-task .sq { flex: none; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; }
+.v3-task-text { display: grid; gap: 3px; min-width: 0; }
+.v3-task-title { font-size: 14px; font-weight: 600; line-height: 1.3; }
+.v3-task-desc { font-size: 12.5px; line-height: 1.4; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.v3-hero { grid-column: 1 / -1; align-items: center; gap: 14px; padding: 16px 18px; border: 0; color: #fff;
+  background: radial-gradient(120% 140% at 100% 0%, rgba(56, 189, 248, .55) 0%, rgba(56, 189, 248, 0) 55%), linear-gradient(135deg, #0b1220 0%, #12305a 60%, #0369a1 100%); }
+.v3-hero:hover { border-color: transparent; box-shadow: 0 10px 26px -12px rgba(2, 132, 199, .8); }
+.v3-hero .v3-task-title { font-size: 17px; }
+.v3-hero .v3-task-text { flex: 1 1 220px; }
+.v3-hero .v3-task-desc { color: rgba(255, 255, 255, .75); -webkit-line-clamp: 3; }
+.v3-hero-icon { flex: none; width: 40px; height: 40px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; font-size: 18px; background: rgba(255, 255, 255, .14); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .2); }
+.v3-hero-go { margin-left: auto; flex: none; font-weight: 600; font-size: 13px; padding: 7px 12px; border-radius: 999px; background: #fff; color: var(--ink); transition: transform .15s; }
+.v3-hero:hover .v3-hero-go { transform: translateX(2px); }
+@media (max-width: 980px) { .v3-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .v3-tasks { grid-template-columns: 1fr; } .v3-hero { flex-wrap: wrap; } .v3-hero-go { margin-left: 54px; } }
+
+/* Account card: dial + advice + today's sends in one row */
+.v3-heat { margin-top: 22px; }
+.v3-heat .v3-limits-head h2 { font-size: 16px; display: flex; align-items: center; gap: 4px; }
+.v3-heat-sub { margin: 2px 0 0; }
+.v3-heat .heat-card { margin-top: 10px; padding: 12px 14px; gap: 6px; border-radius: 12px; }
+.heat-main { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(200px, 260px); gap: 16px; align-items: center; }
+.heat-dial { --p: 0; --c: #16a34a; width: 76px; height: 76px; border-radius: 50%; background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--hover) 0); display: grid; place-items: center; }
+.heat-dial-in { width: 60px; height: 60px; border-radius: 50%; background: var(--bg); display: grid; place-content: center; text-align: center; line-height: 1.05; }
+.heat-dial-num { font-size: 20px; font-weight: 700; }
+.heat-dial-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.heat-body { display: grid; gap: 6px; min-width: 0; }
+.heat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.heat-top { flex-wrap: nowrap; justify-content: flex-start; }
+.heat-top .chip { flex: none; }
+.heat-advice { margin: 0; }
+.v3-heat .day-meter { padding: 10px 12px; gap: 5px; border-radius: 10px; }
+.day-meter-head { align-items: baseline; font-size: 13px; }
+.day-meter-label { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: .06em; }
+.day-meter-num strong { font-size: 22px; }
+.day-meter-bar { height: 8px; }
+.heat-details summary { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; list-style: none; padding-top: 6px; border-top: 1px solid var(--border); }
+.heat-details summary::-webkit-details-marker { display: none; }
+.heat-details summary > span:first-child::before { content: '▸ '; }
+.heat-details[open] summary > span:first-child::before { content: '▾ '; }
+@media (max-width: 760px) { .heat-main { grid-template-columns: auto minmax(0, 1fr); } .heat-main .day-meter { grid-column: 1 / -1; } }
+
+/* LinkedIn's plan limits, folded away */
+details.v3-limits { margin-top: 12px; border: 1px solid var(--border); border-radius: 12px; padding: 0 14px; background: #fff; }
+details.v3-limits > summary { cursor: pointer; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 10px 0; list-style: none; font-size: 14px; }
+details.v3-limits > summary::-webkit-details-marker { display: none; }
+details.v3-limits > summary > span:first-child::before { content: '▸ '; color: var(--muted); }
+details.v3-limits[open] > summary > span:first-child::before { content: '▾ '; }
+details.v3-limits[open] { padding-bottom: 12px; }
+details.v3-limits > p { margin-top: 0; }
+.v3-foot { margin-top: 14px; }

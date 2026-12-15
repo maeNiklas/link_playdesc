@@ -782,7 +782,6 @@ function applyNoteMax() {
   });
 }
 // ---------------- How hot each LinkedIn account is, and quarantine ----------------
-const HEAT_COLOR = { cool: 'ok', warm: 'warn', hot: 'bad', overheated: 'bad' };
 let heatTimer = null;
 /** Sent today against the hard limit of 50 connection requests and messages. */
 function dayMeter(t) {
@@ -790,11 +789,12 @@ function dayMeter(t) {
   const pct = Math.min(100, Math.round((t.sent / (t.limit || 1)) * 100));
   const full = t.left <= 0;
   return `<div class="day-meter${full ? ' full' : ''}">
-    <div class="day-meter-head"><strong>Sent today: ${t.sent} of ${t.limit}</strong><span class="${full ? 'error' : ''}"><strong>${full ? 'Daily limit reached' : `${t.left} left today`}</strong></span></div>
+    <div class="day-meter-head"><span class="day-meter-label">Sent today</span><span class="day-meter-num"><strong>${t.sent}</strong><span class="muted">/${t.limit}</span></span></div>
     <div class="day-meter-bar" role="meter" aria-valuemin="0" aria-valuemax="${t.limit}" aria-valuenow="${t.sent}" aria-label="Connection requests and messages sent today"><i style="width:${pct}%" class="${pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : 'ok'}"></i></div>
-    <div class="small muted">Connection requests and messages together – at most ${t.limit} a day, nothing more goes out. ${full ? 'The rest waits in the queue and goes out after midnight' : 'Resets at midnight'}${t.queued ? ` · ${t.queued} queued` : ''}.</div>
+    <div class="small ${full ? 'error' : 'muted'}">${full ? '<strong>Daily limit reached</strong> – the rest goes out after midnight' : `<strong>${t.left} left</strong> today · resets at midnight`}${t.queued ? ` · ${t.queued} queued` : ''}</div>
   </div>`;
 }
+const HEAT_RING = { cool: '#16a34a', warm: '#eab308', hot: '#f97316', overheated: '#dc2626' };
 function heatCard(a) {
   const q = a.quarantine;
   const parts = a.parts.map((p) => {
@@ -802,23 +802,25 @@ function heatCard(a) {
     return `<div class="heat-part"><span>${esc(p.label)}</span><span class="heat-part-bar"><i style="width:${pct}%" class="${pct >= 90 ? 'bad' : pct >= 60 ? 'warn' : 'ok'}"></i></span><span class="muted">${p.used} / ~${p.limit}</span></div>`;
   }).join('');
   const hot = a.level === 'hot' || a.level === 'overheated';
+  const ring = q ? 'var(--sky-strong)' : HEAT_RING[a.level];
   return `<div class="heat-card heat-${a.level}${q ? ' heat-q' : ''}" data-id="${esc(a.id)}">
-    <div class="heat-top">
-      <strong>${esc(a.name)}</strong>
-      ${q ? `<span class="chip bad">🧊 In quarantine until ${esc(fmtDateTime(q.until))}</span>` : `<span class="chip ${HEAT_COLOR[a.level]}">${esc(a.label)} · ${a.score}/100</span>`}
+    <div class="heat-main">
+      <div class="heat-dial" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${a.score}" aria-label="How hot ${esc(a.name)} is" style="--p:${q ? 100 : Math.max(2, a.score)};--c:${ring}">
+        <div class="heat-dial-in">${q ? '<span class="heat-dial-num">🧊</span><span class="heat-dial-lbl">Quarantine</span>' : `<span class="heat-dial-num">${a.score}</span><span class="heat-dial-lbl" style="color:${ring}">${esc(a.label)}</span>`}</div>
+      </div>
+      <div class="heat-body">
+        <div class="heat-top"><strong class="heat-name">${esc(a.name)}</strong>${q ? `<span class="chip bad">In quarantine until ${esc(fmtDateTime(q.until))}</span>` : ''}</div>
+        ${q ? `<p class="heat-advice small"><strong>Nothing is done on LinkedIn from this account until then.</strong> Scheduled messages wait in the queue.${q.reason ? ` ${esc(q.reason)}` : ''}${q.by ? ` <span class="muted">(${esc(q.by)})</span>` : ''}</p>`
+          : `<p class="heat-advice small"><strong>${esc(a.advice)}</strong> <span class="muted">${esc(a.why)}</span></p>`}
+        <div class="heat-actions">
+          ${q ? `<button class="small" data-heat-release="${esc(a.id)}">End quarantine now</button>`
+            : `<button class="small ${hot ? 'primary' : ''}" data-heat-q="${esc(a.id)}" data-hours="${a.level === 'hot' ? 4 : 24}">🧊 Quarantine ${a.level === 'hot' ? '4 h' : '24 h'}</button>
+              <select class="small" data-heat-q-other="${esc(a.id)}" aria-label="Quarantine for another time"><option value="">Other…</option><option value="2">2 hours</option><option value="8">8 hours</option><option value="24">24 hours</option><option value="48">48 hours</option><option value="72">3 days</option></select>`}
+        </div>
+      </div>
+      ${dayMeter(a.today)}
     </div>
-    ${dayMeter(a.today)}
-    <div class="heat-gauge" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${a.score}" aria-label="How hot ${esc(a.name)} is"><span class="heat-marker" style="left:${a.score}%"></span></div>
-    <div class="heat-ends small muted"><span>Cool – go ahead</span><span>Warm</span><span>Hot – pause</span><span>Quarantine</span></div>
-    ${q ? `<p class="small"><strong>Nothing is done on LinkedIn from this account until then.</strong> Scheduled messages wait in the queue and go out afterwards.${q.reason ? ` Reason: ${esc(q.reason)}` : ''}${q.by ? ` <span class="muted">(${esc(q.by)})</span>` : ''}</p>`
-      : `<p class="heat-advice"><strong>${esc(a.advice)}</strong> <span class="muted small">${esc(a.why)}</span></p>`}
-    <div class="heat-actions">
-      ${q ? `<button class="small" data-heat-release="${esc(a.id)}">End quarantine now</button>`
-        : `<button class="small ${hot ? 'primary' : ''}" data-heat-q="${esc(a.id)}" data-hours="${a.level === 'hot' ? 4 : 24}">🧊 Quarantine ${a.level === 'hot' ? '4 hours' : '24 hours'}</button>
-          <select class="small" data-heat-q-other="${esc(a.id)}" aria-label="Quarantine for another time"><option value="">Other time…</option><option value="2">2 hours</option><option value="8">8 hours</option><option value="24">24 hours</option><option value="48">48 hours</option><option value="72">3 days</option></select>`}
-      <span class="muted small">${a.calls.minute} calls this minute · ${a.calls.hour} the last hour · ${a.calls.day} the last 24 h</span>
-    </div>
-    <details class="heat-details"><summary class="small">What counts (last 24 hours)</summary>${parts}<p class="muted small">The limits are LinkupAPI's conservative recommendations per account. Messages and connection requests count from midnight in your time zone.</p></details>
+    <details class="heat-details"><summary class="small"><span>What counts (last 24 hours)</span><span class="muted">${a.calls.minute} calls this minute · ${a.calls.hour} last hour · ${a.calls.day} last 24 h</span></summary>${parts}<p class="muted small">The limits are LinkupAPI's conservative recommendations per account. Messages and connection requests count from midnight in your time zone.</p></details>
   </div>`;
 }
 function toggleHeatInfo(open) {
