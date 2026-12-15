@@ -822,3 +822,11 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .heat-info p { margin: 8px 0 0; }
 .heat-info-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .heat-info-quote { font-style: italic; }
+
+/* Sent today against the daily limit of 50 */
+.day-meter { display: grid; gap: 6px; padding: 10px 12px; border-radius: var(--radius); background: var(--sidebar); border: 1px solid var(--border); }
+.day-meter.full { background: var(--bad-bg); border-color: #fca5a5; }
+.day-meter-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-size: 15px; }
+.day-meter-bar { height: 12px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+.day-meter-bar i { display: block; height: 100%; border-radius: 999px; }
+.day-meter-bar i.ok { background: var(--ok); } .day-meter-bar i.warn { background: #eab308; } .day-meter-bar i.bad { background: var(--bad); }

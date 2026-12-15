@@ -107,3 +107,42 @@ test('pace in the app: the heat meter, quarantine by hand, and a message from a 
     assert.ok((await call('/api/v3/heat', { cookie })).body.accounts[0].calls.day >= 1);
   } finally { server.close(); }
 });
+
+test('daily limit: at most N connection requests and messages a day per account, then nothing more goes out', async () => {
+  const { server, getCtx } = await startServer();
+  try {
+    const { db, prospects } = await getCtx(1);
+    const pace = createPaceService({ db, enforce: false, dailyWrites: 3, jitter: false, timezone: async () => 'Europe/Stockholm', log: () => {} });
+    let fail = false;
+    const sent = [];
+    const client = pace.wrap({
+      sendMessageFor: async (acc, url) => { if (fail) throw Object.assign(new Error('LinkedIn error'), { status: 500 }); sent.push(url); return {}; },
+      inviteFor: async (acc, url) => { sent.push(url); return {}; },
+      getProfile: async () => ({}),
+    });
+    await client.sendMessageFor('acc', 'a');
+    await client.inviteFor('acc', 'b');
+    fail = true; await assert.rejects(client.sendMessageFor('acc', 'x')); fail = false; // a failed send doesn't count
+    await client.sendMessageFor('acc', 'c');
+    await assert.rejects(client.inviteFor('acc', 'd'), (e) => e.daily && e.paced && e.status === 429 && /daily limit of 3/.test(e.message));
+    await assert.rejects(client.sendMessageFor('acc', 'e'), (e) => e.daily);
+    await client.getProfile('acc', 'p'); // reading still works
+    await client.sendMessageFor('other', 'f'); // each account has its own limit
+    assert.deepEqual(sent, ['a', 'b', 'c', 'f']);
+    const h = await pace.heat({ accounts: [{ id: 'acc', name: 'A' }, { id: 'other', name: 'O' }] });
+    assert.deepEqual([h.accounts[0].today.sent, h.accounts[0].today.left, h.accounts[0].today.limit], [3, 0, 3]);
+    assert.deepEqual([h.accounts[1].today.sent, h.accounts[1].today.left], [1, 2]);
+    assert.ok(new Date(h.accounts[0].today.resetsAt) > new Date());
+    assert.notEqual(h.accounts[0].level, 'overheated'); // reaching the limit is allowed, it isn't heat
+
+    // In the app (limit 50): the 51st send of the day is queued for tomorrow instead of going out.
+    for (let i = 0; i < 50; i++) await db.run("INSERT INTO linkedin_calls (account_id, method, kind, ok) VALUES ('mock-account', 'sendMessageFor', 'message', true)");
+    const m = await db.get(`INSERT INTO prospect_messages (lookup_id, person_key, person_name, profile_url, sender_account_id, sender_account_name, mode, text, status)
+      VALUES (NULL, 'https://www.linkedin.com/in/connected-ola', 'Ola', 'https://www.linkedin.com/in/connected-ola', 'mock-account', 'Niklas', 'message', 'Hej Ola', 'draft') RETURNING id`);
+    await assert.rejects(prospects.send(m.id, { user: 'Niklas' }), (e) => e.daily && /goes out automatically tomorrow/.test(e.message));
+    assert.equal((await db.get('SELECT status FROM prospect_messages WHERE id = $1', [m.id])).status, 'scheduled');
+    const { pace: appPace } = await getCtx(1);
+    const t = (await appPace.heat({ accounts: [{ id: 'mock-account', name: 'N' }] })).accounts[0].today;
+    assert.deepEqual([t.sent, t.left, t.queued], [50, 0, 1]);
+  } finally { server.close(); }
+});

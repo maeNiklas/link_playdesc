@@ -784,6 +784,17 @@ function applyNoteMax() {
 // ---------------- How hot each LinkedIn account is, and quarantine ----------------
 const HEAT_COLOR = { cool: 'ok', warm: 'warn', hot: 'bad', overheated: 'bad' };
 let heatTimer = null;
+/** Sent today against the hard limit of 50 connection requests and messages. */
+function dayMeter(t) {
+  if (!t) return '';
+  const pct = Math.min(100, Math.round((t.sent / (t.limit || 1)) * 100));
+  const full = t.left <= 0;
+  return `<div class="day-meter${full ? ' full' : ''}">
+    <div class="day-meter-head"><strong>Sent today: ${t.sent} of ${t.limit}</strong><span class="${full ? 'error' : ''}"><strong>${full ? 'Daily limit reached' : `${t.left} left today`}</strong></span></div>
+    <div class="day-meter-bar" role="meter" aria-valuemin="0" aria-valuemax="${t.limit}" aria-valuenow="${t.sent}" aria-label="Connection requests and messages sent today"><i style="width:${pct}%" class="${pct >= 100 ? 'bad' : pct >= 80 ? 'warn' : 'ok'}"></i></div>
+    <div class="small muted">Connection requests and messages together – at most ${t.limit} a day, nothing more goes out. ${full ? 'The rest waits in the queue and goes out after midnight' : 'Resets at midnight'}${t.queued ? ` · ${t.queued} queued` : ''}.</div>
+  </div>`;
+}
 function heatCard(a) {
   const q = a.quarantine;
   const parts = a.parts.map((p) => {
@@ -796,6 +807,7 @@ function heatCard(a) {
       <strong>${esc(a.name)}</strong>
       ${q ? `<span class="chip bad">🧊 In quarantine until ${esc(fmtDateTime(q.until))}</span>` : `<span class="chip ${HEAT_COLOR[a.level]}">${esc(a.label)} · ${a.score}/100</span>`}
     </div>
+    ${dayMeter(a.today)}
     <div class="heat-gauge" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${a.score}" aria-label="How hot ${esc(a.name)} is"><span class="heat-marker" style="left:${a.score}%"></span></div>
     <div class="heat-ends small muted"><span>Cool – go ahead</span><span>Warm</span><span>Hot – pause</span><span>Quarantine</span></div>
     ${q ? `<p class="small"><strong>Nothing is done on LinkedIn from this account until then.</strong> Scheduled messages wait in the queue and go out afterwards.${q.reason ? ` Reason: ${esc(q.reason)}` : ''}${q.by ? ` <span class="muted">(${esc(q.by)})</span>` : ''}</p>`
@@ -825,6 +837,7 @@ async function loadHeat() {
     const d = await api('/v3/heat');
     if (!d.accounts.length) { box.hidden = true; return; }
     $('#v3-heat-cap').textContent = d.perMinute;
+    $('#v3-heat-daily').textContent = d.dailyWrites;
     $('#v3-heat-updated').textContent = `Updated ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
     const open = new Set($$('#v3-heat-list details[open]').map((x) => x.closest('.heat-card').dataset.id));
     $('#v3-heat-list').innerHTML = d.accounts.map(heatCard).join('');

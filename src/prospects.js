@@ -577,7 +577,7 @@ function createProspectsService({ db, linkup, ai, listAccounts, schedule = null,
       if (err.paced) {
         // Our own pacing or the account's quarantine: the message waits in the queue and goes out automatically later.
         err.rateLimited = true;
-        err.message = `${err.message} The ${m.mode === 'message' ? 'message' : 'connection request'} is queued and goes out automatically.`;
+        err.message = `${err.message} The ${m.mode === 'message' ? 'message' : 'connection request'} is queued and goes out automatically${err.daily ? ' tomorrow' : ''}.`;
         await db.run("UPDATE prospect_messages SET status = 'scheduled', scheduled_for = COALESCE(scheduled_for, now()), error = $2 WHERE id = $1", [m.id, err.message]);
         throw err;
       }
