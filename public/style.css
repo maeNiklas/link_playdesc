@@ -959,3 +959,29 @@ details.v3-limits > p { margin-top: 0; }
 .ad-filters input[type=search] { flex: 1 1 200px; max-width: 280px; min-width: 0; }
 .ad-filters select { width: auto; max-width: 100%; }
 @media (max-width: 600px) { .ad-filters input[type=search], .ad-filters select { flex: 1 1 100%; max-width: none; } }
+
+/* Admin: wider, and never wider than the window */
+#ad-view.shell { grid-template-columns: 232px minmax(0, 1fr); }
+.ad-main { max-width: 1440px; min-width: 0; }
+#ad-table th, #ad-table td { padding: 8px 10px; }
+#ad-table th { white-space: normal; }
+#ad-table td:first-child { min-width: 150px; overflow-wrap: anywhere; }
+#ad-table td:first-child .muted { overflow-wrap: anywhere; }
+#ad-table .actions { flex-wrap: wrap; }
+#ad-table .actions button { padding: 5px 10px; font-size: 13px; white-space: nowrap; }
+@media (max-width: 860px) { #ad-view.shell { grid-template-columns: minmax(0, 1fr); } }
+
+/* Admin: on narrower screens each customer is a card instead of a table row – no sideways scrolling */
+@media (max-width: 1024px) {
+  #ad-list .table-wrap { overflow: visible; }
+  #ad-table, #ad-table tbody { display: block; }
+  #ad-table thead { display: none; }
+  #ad-table tr.ad-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px 14px; padding: 12px; border-bottom: 1px solid var(--border); }
+  #ad-table tr.ad-row:last-child { border-bottom: 0; }
+  #ad-table td { display: block; padding: 0; border: 0 !important; min-width: 0; background: none !important; }
+  #ad-table td:first-child, #ad-table td:last-child { grid-column: 1 / -1; }
+  #ad-table td:last-child .actions { justify-content: flex-start; }
+  #ad-table td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+  #ad-table tr.ad-row:hover { background: var(--hover); }
+  #ad-table td.empty-row { display: block; padding: 14px; }
+}

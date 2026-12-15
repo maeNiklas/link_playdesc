@@ -104,7 +104,7 @@ async function showList() {
   $('#ad-detail').hidden = true;
   $('#ad-crumb').textContent = 'Customers';
   const body = $('#ad-table tbody');
-  body.innerHTML = '<tr><td colspan="9" class="empty-row">Loading…</td></tr>';
+  body.innerHTML = '<tr><td colspan="8" class="empty-row">Loading…</td></tr>';
   try {
     const { tenants, pricing } = await api('/admin/tenants');
     loadStripeStatus();
@@ -117,7 +117,7 @@ async function showList() {
     adTenants = tenants;
     renderList();
   } catch (err) {
-    body.innerHTML = `<tr><td colspan="9" class="empty-row">${esc(err.message)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="8" class="empty-row">${esc(err.message)}</td></tr>`;
   }
 }
 
@@ -147,19 +147,18 @@ function renderList() {
   const filtered = !!(f.q || f.plan || f.login || f.li);
   $('#ad-f-clear').hidden = !filtered;
   $('#ad-f-count').textContent = filtered ? `Showing ${shown.length} of ${adTenants.length}` : '';
-  if (!shown.length) { body.innerHTML = '<tr><td colspan="9" class="empty-row">No customers match the filters.</td></tr>'; return; }
+  if (!shown.length) { body.innerHTML = '<tr><td colspan="8" class="empty-row">No customers match the filters.</td></tr>'; return; }
   {
     body.innerHTML = shown.map((t) => {
       const [lbl, cls] = STATUS[t.status] || [t.status, 'neutral'];
       return `<tr class="ad-row" data-id="${t.id}">
         <td><strong>${esc(t.name)}</strong>${t.own ? ' <span class="chip info">You</span>' : ''}<div class="muted small">${t.contactName || t.contactEmail ? esc([t.contactName, t.contactEmail].filter(Boolean).join(' · ')) : `Added ${esc(fmtDay(t.createdAt))}`}</div></td>
-        <td>${planChip(t)}</td>
-        <td>${priceCell(t)}</td>
-        <td><span class="chip ${cls}">${lbl}</span></td>
-        <td>${t.users}</td>
-        <td>${t.pendingInvites || '<span class="muted">–</span>'}</td>
-        <td>${linkedinCell(t)}</td>
-        <td class="muted">${t.lastLogin ? fmt(t.lastLogin) : 'Never'}</td>
+        <td data-label="Plan">${planChip(t)}</td>
+        <td data-label="Price / month">${priceCell(t)}</td>
+        <td data-label="Status"><span class="chip ${cls}">${lbl}</span></td>
+        <td data-label="Users">${t.users}${t.pendingInvites ? `<div class="muted small">+${t.pendingInvites} invited</div>` : ''}</td>
+        <td data-label="LinkedIn">${linkedinCell(t)}</td>
+        <td data-label="Last login" class="muted">${t.lastLogin ? fmt(t.lastLogin) : 'Never'}</td>
         <td><div class="actions"><button data-open-app="${t.id}">Open app</button><button data-manage="${t.id}" class="primary">Manage</button></div></td>
       </tr>`;
     }).join('');
