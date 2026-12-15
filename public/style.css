@@ -1024,3 +1024,19 @@ dialog.crm-dialog { width: min(720px, calc(100vw - 24px)); max-width: none; }
 .crm-deals li { font-size: 13.5px; overflow-wrap: anywhere; }
 .crm-create { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; padding: 10px 12px; border: 1px dashed var(--line, #d9dde3); border-radius: 10px; background: var(--soft, #f7f8fa); }
 .crm-create .muted { flex: 1 1 220px; }
+/* Clay */
+.clay-pick { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.clay-pick span { min-width: 130px; }
+.clay-pick select { flex: 1 1 240px; max-width: 100%; }
+.clay-fill { margin: 4px 0 0; }
+.clay-fill .error { color: var(--danger, #b42318); }
+.clay-via { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.clay-via select { width: auto; }
+.clay-query { display: inline; }
+.clay-query summary { display: inline; cursor: pointer; text-decoration: underline; }
+.clay-query code { display: block; margin-top: 4px; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+.clay-key { margin: 6px 0 10px; }
+.clay-rows { display: grid; grid-template-columns: minmax(120px, 34%) 1fr; gap: 4px 12px; margin: 6px 0 0; font-size: 13px; }
+.clay-rows dt { color: var(--muted, #667085); }
+.clay-rows dd { margin: 0; word-break: break-word; }
+@media (max-width: 560px) { .clay-rows { grid-template-columns: 1fr; } .clay-rows dd { margin-bottom: 6px; } }

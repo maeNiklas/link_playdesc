@@ -13,6 +13,7 @@ const { createOutgoingService } = require('./outgoing');
 const { createActivitiesService } = require('./activities');
 const { createCompaniesService } = require('./companies');
 const { createCrmService } = require('./crm');
+const { createClayService } = require('./clay');
 const { createAiService } = require('./ai');
 const { createProspectsService } = require('./prospects');
 const { createScheduleService } = require('./schedule');
@@ -176,6 +177,7 @@ function makeContextFactory(config) {
     const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock, sharedConfig });
     const limits = createLimitsService({ db, linkup, schedule, listAccounts: () => connections.linkedinAccounts() });
     const crm = createCrmService({ db, secret: config.sessionSecret, mock: config.mock });
+    const clay = createClayService({ db, secret: config.sessionSecret, mock: config.mock });
     const noteMax = (accountId) => limits.noteMax(accountId);
     let replyCheck = null; // set below, once the flows service exists
     const prospects = createProspectsService({ db, linkup, ai, schedule, noteMax, listAccounts: () => connections.linkedinAccounts(),
@@ -187,11 +189,11 @@ function makeContextFactory(config) {
       defaultAccountId: t.id === 1 ? config.accountId || null : null,
     });
     const today = createTodayService({ db, linkup, ai, contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts(),
-      activityMinScore: () => prospects.activityMinScore(), noteMax, excludedKeys: (keys) => inbox.excludedKeys(keys) });
+      activityMinScore: () => prospects.activityMinScore(), noteMax, excludedKeys: (keys) => inbox.excludedKeys(keys), clay });
     const mylikes = createMyLikesService({ db, linkup, listAccounts: () => connections.linkedinAccounts() });
     const flows = createFlowsService({ db, ai, today, prospects, schedule, facts: (people) => mylikes.facts(people), contextText: () => prospects.contextText(), listAccounts: () => connections.linkedinAccounts() });
     replyCheck = (m) => flows.replyCheck(m);
-    return { db, rootDb, tenants, tenant: t, crm, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox, flows, mylikes, pace };
+    return { db, rootDb, tenants, tenant: t, crm, clay, linkup, outreach, connections, outgoing, activities, companies, ai, prospects, viewers, today, linkedin, schedule, limits, inbox, flows, mylikes, pace };
   }
 
   async function getCtx(tenantId = 1) {

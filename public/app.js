@@ -1146,7 +1146,7 @@ const V3_PAGES = {
   newcontacts: { section: 'page-newcontacts', load: () => openNewContacts() },
   context: { section: 'page-context', load: () => loadContext() },
   linkedin: { section: 'page-linkedin', load: () => loadLinkedinAccounts() },
-  settings: { section: 'page-settings', load: () => { loadSchedule(); loadAiSettings(); loadCrmSettings(); loadMcp(); } },
+  settings: { section: 'page-settings', load: () => { loadSchedule(); loadAiSettings(); loadCrmSettings(); loadClaySettings(); loadMcp(); } },
   webhooks: { section: 'page-webhooks', load: () => loadWebhooks() },
   users: { section: 'page-users', load: () => loadUsers() },
 };
@@ -1239,7 +1239,9 @@ async function buildV3List({ scan = false } = {}) {
   setV3Step(1);
   $('#v3-sub').textContent = '';
   $('#v3-notice').innerHTML = '';
-  $('#v3-list').innerHTML = task === 'discover'
+  $('#v3-list').innerHTML = task === 'discover' && discoverVia() === 'clay'
+    ? '<div class="v3-thinking"><span class="spinner"></span><div><strong>Searching Clay\'s people database…</strong><div class="muted small">The AI turns your request into a Clay search, we leave out people you already know, and the AI picks the ones who best fit your Context. This takes up to a minute.</div></div></div>'
+    : task === 'discover'
     ? '<div class="v3-thinking"><span class="spinner"></span><div><strong>Searching LinkedIn…</strong><div class="muted small">We search for each job title, leave out people you already know, and the AI picks the ones who best fit your Context. This takes up to a minute.</div></div></div>'
     : `<div class="v3-thinking"><span class="spinner"></span><div><strong>Going through everything we know…</strong><div class="muted small">First the AI judges new activity and profile viewers against your Context, then it picks the people most worth your time. This takes up to a minute.</div></div></div>`;
   try {
@@ -1258,8 +1260,8 @@ async function buildV3List({ scan = false } = {}) {
       if (v3.task !== task) return;
       $('#v3-list').innerHTML = '<div class="v3-thinking"><span class="spinner"></span><div><strong>Picking the people most worth your time…</strong><div class="muted small">The AI reads what each person did and writes why it matters to you.</div></div></div>';
     }
-    const d = await api('/v3/today/build', { body: { source: task, prompt: task === 'discover' ? discoverPrompt() : undefined, companyCriteria: useCompanyCriteria() } });
-    if (task === 'discover') showDiscoverUsed(d.criteria);
+    const d = await api('/v3/today/build', { body: { source: task, prompt: task === 'discover' ? discoverPrompt() : undefined, companyCriteria: useCompanyCriteria(), via: task === 'discover' ? discoverVia() : undefined } });
+    if (task === 'discover') { if (d.via === 'clay') showClayUsed(d.clayQuery); else showDiscoverUsed(d.criteria); }
     if (v3.task === task) { v3.data = d; renderV3(); $('#v3-notice').innerHTML = scoringNotice(d.scoring); }
   } catch (err) {
     if (v3.task === task) {
@@ -1282,7 +1284,7 @@ function renderV3() {
   const todo = items.filter((i) => !i.draft && !i.sent);
   setV3Step(!items.length ? 1 : todo.length === items.length ? 1 : drafts ? 3 : sent === items.length ? 3 : 2);
   $('#v3-sub').textContent = items.length
-    ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} ${d.list.source === 'discover' ? 'found on LinkedIn' : d.list.source === 'engaged' ? 'engaged in your topics' : 'with signals'} · made ${fmtDateTime(d.list.created_at)}${d.list.company_criteria ? ' · filtered by your company criteria' : ''}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
+    ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} ${d.list.source === 'discover' ? (d.via === 'clay' ? 'found in Clay' : 'found on LinkedIn') : d.list.source === 'engaged' ? 'engaged in your topics' : 'with signals'} · made ${fmtDateTime(d.list.created_at)}${d.list.company_criteria ? ' · filtered by your company criteria' : ''}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
     : `Made ${fmtDateTime(d.list.created_at)}`;
   const unchecked = crit.text ? items.filter((i) => !(i.research && i.research.criteriaCurrent && i.research.status !== 'failed')).length : 0;
   $('#v3-bulk').hidden = !todo.length && !unchecked;
@@ -1671,6 +1673,12 @@ function showDiscoverUsed(c) {
   const el = $('#v3-discover-used');
   if (!c || (!c.titles?.length && !c.keywords?.length)) { el.hidden = true; return; }
   el.textContent = `Last search: ${[joinList(c.titles), c.keywords?.length ? `profile words: ${joinList(c.keywords)}` : '', joinList(c.industries), joinList(c.locations), NETWORK_TEXT[c.network] || ''].filter(Boolean).join(' · ')}`;
+  el.hidden = false;
+}
+function showClayUsed(q) {
+  const el = $('#v3-discover-used');
+  if (!q || !q.query) { el.hidden = true; return; }
+  el.innerHTML = `Searched Clay: ${esc(q.explanation || '')}${q.quota && typeof q.quota.remaining === 'number' ? ` · ${q.quota.remaining.toLocaleString('en-GB')} Clay search results left this period` : ''} <details class="clay-query"><summary>Clay query</summary><code>${esc(q.query)}</code></details>`;
   el.hidden = false;
 }
 function discoverPrompt() { return $('#v3-discover-prompt').value.trim(); }
@@ -2502,6 +2510,7 @@ async function finishCheckout(sessionId) {
 
 // ---------------- CRM: Attio and HubSpot ----------------
 const crmState = { on: false, cfg: null };
+const clayState = { on: false, enrich: '', send: '' };
 async function loadCrmFlag() {
   try {
     crmState.cfg = await api('/v2/crm');
@@ -2509,11 +2518,146 @@ async function loadCrmFlag() {
     crmState.on = Object.values(crmState.cfg).some((c) => c.connected);
     if (was !== crmState.on) document.body.classList.toggle('crm-on', crmState.on);
   } catch { crmState.on = false; }
+  await loadClayFlag();
 }
-/** The "CRM Sync" button for a contact – only when a CRM is connected. */
+async function loadClayFlag(cfg) {
+  try { setClayState(cfg || await api('/v2/clay')); } catch { setClayState(null); }
+}
+function setClayState(c) {
+  clayState.on = !!(c && c.connected);
+  clayState.enrich = clayState.on && c.enrich ? c.enrich.name : '';
+  clayState.send = clayState.on && c.send ? c.send.name : '';
+  const wrap = $('#v3-discover-via-wrap');
+  if (wrap) { wrap.hidden = !clayState.on; if (!clayState.on) $('#v3-discover-via').value = 'linkedin'; updateDiscoverGo(); }
+}
+function discoverVia() { const s = $('#v3-discover-via'); return s && clayState.on ? s.value : 'linkedin'; }
+function updateDiscoverGo() { const b = $('#v3-discover-go'); if (b) b.textContent = discoverVia() === 'clay' ? 'Search Clay' : 'Search LinkedIn'; }
+$('#v3-discover-via')?.addEventListener('change', updateDiscoverGo);
+
+// Clay Enrich: run the chosen Clay function on a contact and show what it found.
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-clay-enrich], [data-clay-send]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  let p = null;
+  try { p = JSON.parse(b.dataset.clayEnrich || b.dataset.claySend); } catch { return; }
+  if (b.dataset.clayEnrich) clayEnrichDialog(p);
+  else claySend(p, b);
+});
+async function claySend(p, b) {
+  b.disabled = true; const label = b.textContent; b.textContent = 'Sending…';
+  try {
+    const r = await api('/v2/clay/send', { body: p });
+    toast(`${p.name || 'The contact'} sent to “${r.routine}” in Clay`);
+    b.textContent = 'Sent ✓';
+    setTimeout(() => { b.textContent = label; b.disabled = false; }, 4000);
+  } catch (err) { toast(err.message, true); b.textContent = label; b.disabled = false; }
+}
+async function clayEnrichDialog(p) {
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  const who = esc(p.name || 'the contact');
+  f.innerHTML = `<h2>Clay Enrich · ${who}</h2><div class="crm-body" id="clay-body"><div class="v3-research-wait"><span class="spinner"></span> Running “${esc(clayState.enrich)}” in Clay for ${who}… this usually takes 5–30 seconds.</div></div>
+    <div class="row"><button value="cancel" class="primary">Close</button></div>`;
+  d.classList.add('crm-dialog');
+  d.onclose = () => d.classList.remove('crm-dialog');
+  d.returnValue = ''; d.showModal();
+  const show = (html) => { const box = $('#clay-body'); if (box && d.open) box.innerHTML = html; return !!(box && d.open); };
+  try {
+    let r = await api('/v2/clay/enrich', { body: p });
+    for (let i = 0; r.status === 'in_progress' && i < 40; i++) {
+      if (!show(`<div class="v3-research-wait"><span class="spinner"></span> Clay is still working on “${esc(r.routine || clayState.enrich)}”… we check again every few seconds.</div>`)) return;
+      await new Promise((ok) => setTimeout(ok, 4000));
+      r = await api(`/v2/clay/enrich/${encodeURIComponent(r.runId)}`, { body: p });
+    }
+    if (r.status === 'in_progress') { show('<div class="notice">Clay is taking unusually long. The result will be in Clay – try Clay Enrich again in a while.</div>'); return; }
+    if (!r.ok) { show(`<section class="crm-sec"><h3>${esc(r.routine || 'Clay')}</h3><div class="crm-rec missing"><span class="chip neutral">Nothing found</span> <span class="muted small">${esc(r.error || 'Clay found nothing for this contact.')}</span></div></section>`); return; }
+    const key = [r.email ? `<span class="crm-fact"><span class="muted">Email:</span> <a href="mailto:${esc(r.email)}">${esc(r.email)}</a></span>` : '', r.phone ? `<span class="crm-fact"><span class="muted">Phone:</span> <a href="tel:${esc(r.phone.replace(/[^\d+]/g, ''))}">${esc(r.phone)}</a></span>` : '', r.domain ? `<span class="crm-fact"><span class="muted">Website:</span> ${esc(r.domain)}</span>` : ''].join('');
+    show(`<section class="crm-sec"><h3>${esc(r.routine || 'Clay')} <span class="muted small">· ${esc(crmDate(r.at))}</span></h3>
+      ${key ? `<div class="crm-facts clay-key">${key}</div>` : '<p class="muted small">No email or phone number in the result.</p>'}
+      ${r.rows.length ? `<div class="crm-sub">Everything Clay returned</div><dl class="clay-rows">${r.rows.map((x) => `<dt>${esc(x.label)}</dt><dd>${esc(x.value)}</dd>`).join('')}</dl>` : ''}
+      ${r.email && crmState.on ? '<p class="muted small">CRM Sync and Create now use this email for the contact.</p>' : ''}
+    </section>`);
+  } catch (err) { show(`<div class="notice error">${esc(err.message)}</div>`); }
+}
+
+// Settings → Clay
+let clayRoutines = null;
+async function loadClaySettings() {
+  try {
+    const c = await api('/v2/clay');
+    $('#clay-status').innerHTML = c.connected ? `<span class="chip ok">Connected${c.keyHint ? ` · ${esc(c.keyHint)}` : ''}</span>` : c.broken ? '<span class="chip warn">Re-enter the key</span>' : '<span class="chip neutral">Not connected</span>';
+    $('#clay-account').textContent = c.connected && c.account ? [c.account.workspace ? `Workspace: ${c.account.workspace}` : '', typeof c.account.credits === 'number' ? `${Math.round(c.account.credits).toLocaleString('en-GB')} credits left when connected` : '', c.connectedAt ? `connected ${crmDate(c.connectedAt)}${c.connectedBy ? ` by ${c.connectedBy}` : ''}` : ''].filter(Boolean).join(' · ') : '';
+    $('#clay-test').hidden = !c.connected;
+    $('#clay-remove').hidden = !c.connected && !c.broken;
+    $('#clay-save').textContent = c.connected ? 'Replace key' : 'Connect';
+    $('#clay-routines').hidden = !c.connected || state.me.role !== 'admin';
+    setClayState(c);
+    if (c.connected && state.me.role === 'admin') await fillClayRoutines(c);
+  } catch (err) { toast(err.message, true); }
+}
+function clayFillText(r) {
+  if (!r) return '';
+  const used = (r.inputs || []).filter((i) => i.field).map((i) => `${i.name} ← ${CLAY_FIELD[i.field] || i.field}`);
+  return `${used.length ? `Fills: ${used.join(', ')}.` : 'None of its inputs match contact fields.'}${r.missing && r.missing.length ? ` <span class="error">Needs ${esc(r.missing.join(', '))}, which playdesc can't fill – pick another function or rename the input in Clay.</span>` : ''}`;
+}
+const CLAY_FIELD = { profileUrl: 'LinkedIn URL', name: 'full name', first: 'first name', last: 'last name', company: 'company name', domain: 'company domain', title: 'job title', email: 'email', headline: 'LinkedIn headline' };
+async function fillClayRoutines(c) {
+  const selEnrich = $('#clay-enrich-routine');
+  const selSend = $('#clay-send-routine');
+  if (!clayRoutines) {
+    selEnrich.innerHTML = selSend.innerHTML = '<option>Loading your Clay functions…</option>';
+    try { clayRoutines = (await api('/v2/clay/routines')).routines; } catch (err) { selEnrich.innerHTML = selSend.innerHTML = '<option value="">Could not load functions</option>'; toast(err.message, true); return; }
+  }
+  const opts = (cur) => `<option value="">${clayRoutines.length ? '– Not used –' : 'No runnable functions in this workspace'}</option>${clayRoutines.map((r) => `<option value="${esc(r.id)}"${cur === r.id ? ' selected' : ''}>${esc(r.name)}${r.source === 'managed' ? ' (Clay)' : ''}${r.type === 'workflow' ? ' · workflow' : ''}</option>`).join('')}`;
+  selEnrich.innerHTML = opts(c.enrich && c.enrich.id);
+  selSend.innerHTML = opts(c.send && c.send.id);
+  $('#clay-enrich-fill').innerHTML = c.enrich ? clayFillText(c.enrich) : 'Pick a function that finds data about a person, e.g. a work email finder.';
+  $('#clay-send-fill').innerHTML = c.send ? clayFillText(c.send) : 'Pick a function or workflow that takes in a lead, e.g. one that adds it to a table.';
+}
+['enrich', 'send'].forEach((kind) => $(`#clay-${kind}-routine`).addEventListener('change', async (e) => {
+  try {
+    const c = await api(`/v2/clay/routine/${kind}`, { method: 'PUT', body: { id: e.target.value } });
+    toast(e.target.value ? `${kind === 'enrich' ? 'Clay Enrich' : 'Send to Clay'} now uses “${c[kind].name}”` : `${kind === 'enrich' ? 'Clay Enrich' : 'Send to Clay'} turned off`);
+    await fillClayRoutines(c);
+    setClayState(c);
+  } catch (err) { toast(err.message, true); }
+}));
+$('#clay-save').addEventListener('click', async () => {
+  const b = $('#clay-save');
+  const input = $('#clay-key');
+  const key = input.value.trim();
+  if (!key) { toast('Paste the API key first', true); input.focus(); return; }
+  b.disabled = true; const label = b.textContent; b.textContent = 'Checking…';
+  try {
+    await api('/v2/clay', { method: 'PUT', body: { key } });
+    input.value = ''; clayRoutines = null;
+    toast('Clay connected – now pick which Clay functions to use');
+  } catch (err) { toast(err.message, true); }
+  b.disabled = false; b.textContent = label;
+  loadClaySettings();
+});
+$('#clay-test').addEventListener('click', async () => {
+  const b = $('#clay-test');
+  b.disabled = true; b.textContent = 'Testing…';
+  try { const r = await api('/v2/clay/test', { body: {} }); toast(`Works${r.account && r.account.workspace ? ` – ${r.account.workspace}` : ''}${typeof r.account.credits === 'number' ? ` · ${Math.round(r.account.credits).toLocaleString('en-GB')} credits left` : ''}`); } catch (err) { toast(err.message, true); }
+  b.disabled = false; b.textContent = 'Test';
+});
+$('#clay-remove').addEventListener('click', async () => {
+  if (!confirm('Remove the connection to Clay? The key is deleted from playdesc and the Clay buttons disappear. Nothing changes in Clay.')) return;
+  try { await api('/v2/clay', { method: 'DELETE' }); toast('Clay removed'); clayRoutines = null; } catch (err) { toast(err.message, true); }
+  loadClaySettings();
+});
+/** The "CRM Sync", "Clay Enrich" and "Send to Clay" buttons for a contact – each only when that is set up. */
 function crmBtn(p, cls = 'small') {
-  if (!crmState.on || !p || (!p.name && !p.profileUrl)) return '';
-  return `<button type="button" class="${cls} crm-btn" data-crm="${esc(JSON.stringify(p))}" title="Check whether ${esc(p.name || 'the contact')} and their company are in your CRM, and what history there is">CRM Sync</button>`;
+  if (!p || (!p.name && !p.profileUrl)) return '';
+  const data = esc(JSON.stringify(p));
+  const who = esc(p.name || 'the contact');
+  return [
+    crmState.on ? `<button type="button" class="${cls} crm-btn" data-crm="${data}" title="Check whether ${who} and their company are in your CRM, and what history there is">CRM Sync</button>` : '',
+    clayState.enrich ? `<button type="button" class="${cls} crm-btn clay-btn" data-clay-enrich="${data}" title="Run “${esc(clayState.enrich)}” in Clay for ${who}">Clay Enrich</button>` : '',
+    clayState.send ? `<button type="button" class="${cls} crm-btn clay-btn" data-clay-send="${data}" title="Send ${who} to “${esc(clayState.send)}” in Clay">Send to Clay</button>` : '',
+  ].join('');
 }
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-crm]');

@@ -630,13 +630,58 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json(await crm.test(crmProvider(req)));
   }));
   app.post('/api/v2/crm/:provider/create', wrap(async (req, res) => {
-    const { crm } = await getCtx(req.tenantId);
-    const b = req.body || {};
+    const { crm, clay } = await getCtx(req.tenantId);
+    const b = { ...(req.body || {}) };
+    const found = await clay.savedEnrichment(b.profileUrl).catch(() => null);
+    if (found) { b.email = b.email || found.email; b.domain = b.domain || found.domain; }
     res.json(await crm.create(crmProvider(req), { name: b.name, profileUrl: b.profileUrl, company: b.company, headline: b.headline, title: b.title, email: b.email, domain: b.domain }, { by: req.user }));
   }));
+  // ---------- Clay: enrich a contact, send it to Clay, and (in Find new people) search Clay's people database ----------
+  const clayPerson = (b = {}) => ({ name: b.name, profileUrl: b.profileUrl, company: b.company, headline: b.headline, title: b.title, email: b.email, domain: b.domain });
+  app.get('/api/v2/clay', wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    const cfg = await clay.publicConfig();
+    if (req.account.role !== 'admin') { cfg.keyHint = ''; cfg.connectedBy = null; }
+    res.json(cfg);
+  }));
+  app.put('/api/v2/clay', requireAdmin, wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    res.json(await clay.connect((req.body || {}).key, { by: req.user }));
+  }));
+  app.delete('/api/v2/clay', requireAdmin, wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    res.json(await clay.disconnect());
+  }));
+  app.post('/api/v2/clay/test', requireAdmin, wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    res.json(await clay.test());
+  }));
+  app.get('/api/v2/clay/routines', requireAdmin, wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    res.json({ routines: await clay.routines() });
+  }));
+  app.put('/api/v2/clay/routine/:kind', requireAdmin, wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    res.json(await clay.setRoutine(req.params.kind, String((req.body || {}).id || '')));
+  }));
+  app.post('/api/v2/clay/enrich', wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    res.json(await clay.enrich(clayPerson(req.body)));
+  }));
+  app.post('/api/v2/clay/enrich/:runId', wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    res.json(await clay.enrichResult(req.params.runId, clayPerson(req.body)));
+  }));
+  app.post('/api/v2/clay/send', wrap(async (req, res) => {
+    const { clay } = await getCtx(req.tenantId);
+    res.json(await clay.send(clayPerson(req.body), { by: req.user }));
+  }));
   app.post('/api/v2/crm/sync', wrap(async (req, res) => {
-    const { crm } = await getCtx(req.tenantId);
-    const b = req.body || {};
+    const { crm, clay } = await getCtx(req.tenantId);
+    const b = { ...(req.body || {}) };
+    // An email (or company domain) found by Clay Enrich makes the CRM match exact.
+    const found = await clay.savedEnrichment(b.profileUrl).catch(() => null);
+    if (found) { b.email = b.email || found.email; b.domain = b.domain || found.domain; }
     res.json(await crm.lookup({ name: b.name, profileUrl: b.profileUrl, company: b.company, headline: b.headline, email: b.email, domain: b.domain }));
   }));
 
@@ -766,8 +811,9 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     // First judge everything new against the Context, so the list is built on up-to-date scores.
     const scoring = await scoreBeforeBuild({ source, prospects, viewers, timeBudgetMs: 30000 });
     const b = req.body || {};
-    const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined, companyCriteria: !!b.companyCriteria });
-    if (source === 'discover') data.criteria = await today.getCriteria();
+    const via = source === 'discover' && b.via === 'clay' ? 'clay' : 'linkedin';
+    const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined, companyCriteria: !!b.companyCriteria, via });
+    if (source === 'discover') { data.criteria = await today.getCriteria(); data.via = via; if (via === 'clay') data.clayQuery = await today.getClayQuery(); }
     res.json({ ...(await withFlows(flows, data, mylikes)), scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
   }));
   // ---------- Company criteria (under Context; each search can use them) ----------

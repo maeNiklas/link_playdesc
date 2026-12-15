@@ -214,7 +214,7 @@
           </div>
           <textarea name="prompt" id="v3-discover-prompt" rows="3" maxlength="2000" placeholder="E.g. Find Heads of Sales and CEOs at B2B software companies in Sweden with 20–200 employees. Search among 2nd-degree connections."></textarea>
           <p class="muted small" id="v3-discover-used" hidden></p>
-          <div class="row"><button type="submit" class="primary" id="v3-discover-go">Search LinkedIn</button><span class="muted small">Connections and people you wrote to recently are left out.</span></div>
+          <div class="row"><label class="clay-via" id="v3-discover-via-wrap" hidden>Search in <select id="v3-discover-via"><option value="linkedin">LinkedIn</option><option value="clay">Clay's people database</option></select></label><button type="submit" class="primary" id="v3-discover-go">Search LinkedIn</button><span class="muted small">Connections and people you wrote to recently are left out.</span></div>
         </form>
         <form id="v3-engaged" class="v3-discover panel" hidden>
           <div class="v3-discover-head">
@@ -475,6 +475,23 @@
                   <input type="password" id="crm-hubspot-key" placeholder="HubSpot private app access token (pat-…)" autocomplete="off">
                   <p class="small muted crm-help">In HubSpot: <em>Settings → Integrations → Private apps</em> (called <em>Legacy apps</em> in some accounts) → create an app with the scopes <code>crm.objects.contacts.read</code>, <code>crm.objects.companies.read</code> and <code>crm.objects.deals.read</code> – add <code>sales-email-read</code> to see email content, and <code>crm.objects.contacts.write</code> + <code>crm.objects.companies.write</code> so <strong>Create</strong> can add people and companies. Paste its access token.</p>
                   <div class="row"><button type="button" class="primary small" data-crm-save="hubspot">Connect</button><button type="button" class="small" data-crm-test="hubspot">Test</button><button type="button" class="small danger" data-crm-remove="hubspot">Remove</button></div>
+                </div>
+              </div>
+            </div>
+            <div class="panel" id="clay-panel">
+              <h2>Clay</h2>
+              <p class="small muted">Connect Clay to use it from playdesc: <strong>Clay Enrich</strong> on a contact runs a Clay function you choose (e.g. find work email and phone) and shows the result – a found email is also used by CRM Sync and Create. <strong>Send to Clay</strong> passes a contact to another Clay function or workflow. Under <em>Find new people</em> you can search Clay's people database instead of LinkedIn. Runs use your Clay credits. The key is stored encrypted and never shown again in full.</p>
+              <div class="ai-box">
+                <div class="ai-head"><strong>Clay</strong> <span id="clay-status"></span></div>
+                <div class="muted small" id="clay-account"></div>
+                <input type="password" id="clay-key" placeholder="Clay API key" autocomplete="off">
+                <p class="small muted crm-help">In Clay: <em>Settings → API and CLI → API keys</em> → create a key with the Public API scope and paste it here.</p>
+                <div class="row"><button type="button" class="primary small" id="clay-save">Connect</button><button type="button" class="small" id="clay-test">Test</button><button type="button" class="small danger" id="clay-remove">Remove</button></div>
+                <div id="clay-routines" hidden>
+                  <label class="clay-pick"><span><strong>Clay Enrich</strong> uses</span><select id="clay-enrich-routine"></select></label>
+                  <p class="small muted clay-fill" id="clay-enrich-fill"></p>
+                  <label class="clay-pick"><span><strong>Send to Clay</strong> uses</span><select id="clay-send-routine"></select></label>
+                  <p class="small muted clay-fill" id="clay-send-fill"></p>
                 </div>
               </div>
             </div>

@@ -148,7 +148,9 @@ function activityWhat(a) {
   }
 }
 
-function createTodayService({ db, linkup, ai, contextText, listAccounts, activityMinScore = async () => 40, noteMax = async () => INVITE_NOTE_MAX, excludedKeys = null, log = console.log }) {
+const CLAY_QUERY_SCHEMA = { type: 'object', properties: { query: { type: 'string' }, explanation: { type: 'string' } }, required: ['query', 'explanation'], additionalProperties: false };
+
+function createTodayService({ db, linkup, ai, contextText, listAccounts, activityMinScore = async () => 40, noteMax = async () => INVITE_NOTE_MAX, excludedKeys = null, clay = null, log = console.log }) {
   /** People in cool down (contacted, waiting for an answer) or in a conversation in the inbox. */
   async function cooledDown(people) {
     if (excludedKeys) return [...(await excludedKeys(people))].map((k) => ({ k }));
@@ -438,7 +440,10 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       }
     }
     if (!people.size && errors.length) throw httpError(502, `The LinkedIn search failed: ${errors[0]}`);
-    // Leave out people already connected to one of our accounts, in cool down or dismissed.
+    return leaveOutKnown(people);
+  }
+  /** Leaves out people already connected to one of our accounts, in cool down or dismissed. */
+  async function leaveOutKnown(people) {
     const keys = [...people.keys()];
     if (keys.length) {
       const known = await db.all('SELECT DISTINCT profile_url AS k FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [keys]);
@@ -447,6 +452,61 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       for (const r of [...known, ...recent, ...dismissed]) people.delete(r.k);
     }
     return [...people.values()].filter((p) => p.name).slice(0, MAX_CANDIDATES);
+  }
+
+  // ---------- Find new people in Clay's people database ----------
+  /** The AI writes a Clay search query from the request, using Clay's own query reference. */
+  async function clayQuery(request, { companyCriteria = '', error = '', previous = '' } = {}) {
+    const reference = await clay.reference();
+    const r = await ai.generateJSON({
+      system: [
+        'You turn a request for who to find into a Clay advanced search query that returns PEOPLE (it must start with "select from people").',
+        'Follow the request exactly; use the company context only to fill in what the request leaves open. Use only fields and operators from the reference below.',
+        'Search people by their current job: experiences.any(is_current = true and …). Use is_similar_to for job titles and add the local-language title if the request is about a non-English market. Keep the query simple – a handful of conditions.',
+        'explanation: one sentence on how you read the request.',
+        companyCriteria ? 'The user also wants only companies that meet the company criteria below: use them for company conditions where the request leaves them open (never against the request).' : null,
+        companyCriteria ? `<company_criteria>\n${companyCriteria}\n</company_criteria>` : null,
+        '', '<clay_query_reference>', reference || '(not available)', '</clay_query_reference>',
+        '', '<context>', (await contextText()) || '(No context documents.)', '</context>',
+      ].filter((l) => l !== null).join('\n'),
+      prompt: [`Request:\n${request}`, error ? `\nYour previous query was rejected by Clay.\nQuery: ${previous}\nError: ${error}\nWrite a corrected query.` : null].filter(Boolean).join('\n'),
+      schema: CLAY_QUERY_SCHEMA, name: 'clay_people_query',
+      mockResult: () => {
+        const title = (/\b(CEO|CFO|CTO|Head of Sales|VD|founder)s?\b/i.exec(request) || [])[1] || 'CEO';
+        const country = (/\bin ([A-Z][a-zå-ö]+)/.exec(request) || [])[1];
+        return { query: `select from people where experiences.any(is_current = true and job_title is_similar_to ("${title}")${country ? ` and company.country = "${country}"` : ''})`, explanation: `${title}s${country ? ` in ${country}` : ''} (test mode).` };
+      },
+    });
+    return { query: String(r.data.query || '').trim(), explanation: clip(r.data.explanation, 300) };
+  }
+  async function clayCandidates(request, { companyCriteria = '' } = {}) {
+    if (!clay || !(await clay.connected())) throw httpError(400, 'Clay isn\'t connected. An admin can connect it under Settings → Clay.');
+    let q = await clayQuery(request, { companyCriteria });
+    let found;
+    try {
+      found = await clay.searchPeople(q.query);
+    } catch (err) {
+      // A query Clay can't parse: let the AI correct it once.
+      if (!(err.upstream >= 400 && err.upstream < 500 && ![401, 403, 429].includes(err.upstream))) throw err;
+      log(`Clay query rejected, retrying: ${err.message}`);
+      q = await clayQuery(request, { companyCriteria, error: err.message, previous: q.query });
+      found = await clay.searchPeople(q.query);
+    }
+    await putSetting('discover_clay_query', JSON.stringify({ ...q, at: new Date().toISOString(), quota: found.quota }));
+    const people = new Map();
+    for (const p of found.people) {
+      const key = keyOf(p.profileUrl);
+      if (!key || !p.profileUrl || people.has(key)) continue; // only people we can reach on LinkedIn
+      const headline = [p.title, p.company].filter(Boolean).join(' at ');
+      people.set(key, { key, profile_url: key, name: p.name, headline, picture: '', company: clip(p.company, 120), domain: p.domain, rank: 40, latest: new Date().toISOString(),
+        signals: [{ type: 'search', score: null, at: new Date().toISOString(), title: 'Found in Clay\'s people database',
+          text: [headline, p.location].filter(Boolean).join(' · '), reason: q.explanation || null }] });
+    }
+    if (!people.size) throw httpError(400, found.people.length ? 'Clay found people, but none with a LinkedIn profile. Try a broader request.' : `Clay found no one for that request. ${q.explanation ? `(Read as: ${q.explanation})` : ''}`.trim());
+    return leaveOutKnown(people);
+  }
+  async function getClayQuery() {
+    try { return JSON.parse(await setting('discover_clay_query')); } catch { return null; }
   }
 
   // ---------- Engaged now: topics and the LinkedIn scan ----------
@@ -581,14 +641,18 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
   }
 
   // ---------- Build a list ----------
-  async function build({ source = 'all', user, criteria, prompt: searchPrompt, companyCriteria: useCompanyCriteria = false }) {
+  async function build({ source = 'all', user, criteria, prompt: searchPrompt, companyCriteria: useCompanyCriteria = false, via = 'linkedin' }) {
     if (!SOURCES.includes(source)) throw httpError(400, 'Unknown list type.');
     const companyCriteria = useCompanyCriteria ? await getCompanyCriteria() : '';
     if (useCompanyCriteria && !companyCriteria) throw httpError(400, 'There are no company criteria yet. Add them under Context, or turn off “Use company criteria”.');
     let candidates;
     let request = null;
     let usedCriteria = null;
-    if (source === 'discover') {
+    if (source === 'discover' && via === 'clay') {
+      request = await savePrompt(searchPrompt || await getPrompt());
+      if (!request) throw httpError(400, 'Write who you want to find first.');
+      candidates = await clayCandidates(request, { companyCriteria });
+    } else if (source === 'discover') {
       if (searchPrompt !== undefined && searchPrompt !== null) {
         request = await savePrompt(searchPrompt);
         usedCriteria = await saveCriteria(await criteriaFromPrompt(request, { companyCriteria }));
@@ -609,7 +673,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
         source === 'engaged'
           ? `These people were active on LinkedIn in the last 30 days around topics that relate to what the company offers: they wrote posts, commented on or reacted to posts. Pick the ${want} most worth contacting (fewer if fewer are genuinely worth it). Prefer: people who fit the ideal customer and buyer roles in the context, active engagement (own posts and comments say more than a like), fresh activity and posts close to what the company does. Leave out competitors, consultants selling the same thing, students and people with no buying role.`
           : source === 'discover'
-          ? `These candidates were found by a LinkedIn search and have no other signals. Pick the ${want} who best fit ${request ? 'the user\'s search request (below) and ' : ''}the ideal customer and buyer roles in the context, judged on their role, seniority and company (fewer if fewer genuinely fit – leave out anyone who does not fit). "why" must say what in their role or company fits.${request ? `\n\nThe user's search request:\n${request}` : ''}`
+          ? `These candidates were found by a ${via === 'clay' ? 'search in Clay\'s people database' : 'LinkedIn search'} and have no other signals. Pick the ${want} who best fit ${request ? 'the user\'s search request (below) and ' : ''}the ideal customer and buyer roles in the context, judged on their role, seniority and company (fewer if fewer genuinely fit – leave out anyone who does not fit). "why" must say what in their role or company fits.${request ? `\n\nThe user's search request:\n${request}` : ''}`
           : `Pick the ${want} people most worth contacting today (fewer if fewer are genuinely worth it). Prefer: strong fit with the ideal customer and buyer roles in the context, fresh and specific signals, several signals on the same person, and people we are already connected to (easier to reach).`,
         source === 'engaged'
           ? `For each pick give: priority (0–100); "did" – what the person actually did, concretely: which post (its subject and author), what they wrote or how they reacted, and when; at most ${ENGAGED_TEXT_MAX} characters; "why" – why this is relevant for the user and their company, tying the person's role and what they engaged in to what the company offers; at most ${ENGAGED_TEXT_MAX} characters; and "approach": a short suggestion for how to open the conversation.`
@@ -1193,7 +1257,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, checkList, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getCompanyCriteria, saveCompanyCriteria, suggestCompanyCriteria, getPrompt, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
+  return { build, latest, get, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, checkList, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getCompanyCriteria, saveCompanyCriteria, suggestCompanyCriteria, getPrompt, getClayQuery, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;
