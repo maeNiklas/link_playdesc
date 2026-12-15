@@ -1041,3 +1041,11 @@ dialog.crm-dialog { width: min(720px, calc(100vw - 24px)); max-width: none; }
 .clay-routine-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 6px 0 8px; }
 .clay-routine-fields input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 @media (max-width: 640px) { .clay-routine-fields { grid-template-columns: 1fr; } }
+
+/* Saved lists on a task page */
+.v3-saved { margin: 0 0 14px; padding: 10px 14px; }
+.v3-saved-head { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; margin-bottom: 6px; }
+.v3-saved-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 0; border-top: 1px solid var(--border, #e5e7eb); }
+.v3-saved-row.is-current .v3-saved-name { font-weight: 600; }
+.v3-saved-name { text-align: left; min-width: 0; overflow-wrap: anywhere; }
+.v3-saved-btns { margin-left: auto; display: flex; gap: 6px; align-items: center; }

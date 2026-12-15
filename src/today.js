@@ -826,6 +826,35 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return { list, items: out };
   }
 
+  // ---------- Saved lists ----------
+  /** Keeps a list until it is deleted, so it can be reopened later without searching again. */
+  async function saveList(listId, name) {
+    const clean = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+    const list = await db.get(`UPDATE today_lists SET saved_at = COALESCE(saved_at, now()), name = $2 WHERE id = $1 RETURNING *`, [listId, clean]);
+    if (!list) throw httpError(404, 'The list does not exist.');
+    return list;
+  }
+
+  /** Deletes a list. Unsent drafts written for it are discarded; sent messages stay in Cool down and the inbox. */
+  async function deleteList(listId) {
+    const list = await db.get('SELECT id FROM today_lists WHERE id = $1', [listId]);
+    if (!list) throw httpError(404, 'The list does not exist.');
+    await db.run(`UPDATE prospect_messages SET status = 'discarded' WHERE status = 'draft'
+      AND today_item_id IN (SELECT id FROM today_items WHERE list_id = $1)`, [listId]);
+    await db.run('DELETE FROM today_lists WHERE id = $1', [listId]);
+  }
+
+  /** The saved lists of one kind, newest first, with how far each has been worked through. */
+  async function savedLists(source) {
+    return db.all(`SELECT l.id, l.name, l.source, l.created_at, l.saved_at, l.candidate_count,
+        (SELECT COUNT(*)::int FROM today_items i WHERE i.list_id = l.id) AS total,
+        (SELECT COUNT(*)::int FROM today_items i WHERE i.list_id = l.id AND i.dismissed) AS dismissed,
+        (SELECT COUNT(DISTINCT m.today_item_id)::int FROM prospect_messages m JOIN today_items i ON i.id = m.today_item_id
+          WHERE i.list_id = l.id AND NOT i.dismissed AND m.status IN ('sent', 'scheduled', 'sending')) AS sent
+      FROM today_lists l WHERE l.saved_at IS NOT NULL AND ($1::text IS NULL OR l.source = $1::text)
+      ORDER BY l.saved_at DESC, l.id DESC LIMIT 100`, [source || null]);
+  }
+
   async function dismiss(itemId) {
     const it = await db.get('UPDATE today_items SET dismissed = true WHERE id = $1 RETURNING person_key', [itemId]);
     if (!it) throw httpError(404, 'The person is not on the list.');
@@ -1316,7 +1345,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     return publicResearch(row);
   }
 
-  return { build, latest, get, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, checkList, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getCompanyCriteria, saveCompanyCriteria, suggestCompanyCriteria, getPrompt, getClayQuery, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
+  return { build, latest, get, saveList, deleteList, savedLists, dismiss, generate, collect, profileFor, historyBetween, conversationWith, getTopics, saveTopics, suggestTopics, engagedStatus, scanTopics, research, checkList, researchStatus, suggestReply, suggestion, researchForReply, getCriteria, saveCriteria, suggestCriteria, getCompanyCriteria, saveCompanyCriteria, suggestCompanyCriteria, getPrompt, getClayQuery, savePrompt, suggestPrompt, criteriaFromPrompt, searchCandidates, SOURCES };
 }
 
 const RESEARCH_FRESH_DAYS = 30;

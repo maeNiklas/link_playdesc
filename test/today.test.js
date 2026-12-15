@@ -264,3 +264,33 @@ test('people the synced network lacks are checked with LinkedIn and shown as con
   await svc.latest('viewers');
   assert.equal(calls.filter((c) => c[0] === 'check').length, before);
 });
+
+test('a list can be saved, reopened without a new search, and deleted', async () => {
+  const { db, svc } = await setup();
+  const built = await svc.build({ source: 'all' });
+  const id = built.list.id;
+  assert.deepEqual(await svc.savedLists('all'), []);
+  const saved = await svc.saveList(id, '  CEOs   in Stockholm ');
+  assert.equal(saved.name, 'CEOs in Stockholm');
+  assert.ok(saved.saved_at);
+  // An old saved list is no longer the "latest" list, but it can still be opened as it was.
+  await db.run("UPDATE today_lists SET created_at = now() - interval '5 days' WHERE id = $1", [id]);
+  assert.equal(await svc.latest('all'), null);
+  const reopened = await svc.get(id);
+  assert.deepEqual(reopened.items.map((i) => i.name), built.items.map((i) => i.name));
+  const [row] = await svc.savedLists('all');
+  assert.equal(row.id, id);
+  assert.equal(row.total, built.items.length);
+  assert.equal(row.sent, 0);
+  assert.deepEqual(await svc.savedLists('viewers'), []);
+
+  // Deleting discards unsent drafts and removes the list and its people.
+  const item = reopened.items[0];
+  await db.run(`INSERT INTO prospect_messages (today_item_id, person_key, person_name, profile_url, sender_account_id, mode, text, status)
+    VALUES ($1, $2, $3, $2, 'a1', 'message', 'Hi', 'draft')`, [item.id, item.key, item.name]);
+  await svc.deleteList(id);
+  assert.deepEqual(await svc.savedLists('all'), []);
+  assert.equal((await db.get('SELECT COUNT(*)::int AS n FROM today_items WHERE list_id = $1', [id])).n, 0);
+  assert.equal((await db.get("SELECT status FROM prospect_messages WHERE person_key = $1", [item.key])).status, 'discarded');
+  await assert.rejects(svc.get(id), /does not exist/);
+});

@@ -330,6 +330,9 @@ const SCHEMA = `
   -- Engaged now: what the person did (at most 400 characters)
   ALTER TABLE today_items ADD COLUMN IF NOT EXISTS did TEXT NOT NULL DEFAULT '';
   ALTER TABLE today_lists ADD COLUMN IF NOT EXISTS company_criteria BOOLEAN NOT NULL DEFAULT false;
+  -- Saved lists are kept (and can be reopened without a new search) until the user deletes them
+  ALTER TABLE today_lists ADD COLUMN IF NOT EXISTS saved_at TIMESTAMPTZ;
+  ALTER TABLE today_lists ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
   CREATE TABLE IF NOT EXISTS linkedin_calls (
     id BIGSERIAL PRIMARY KEY,
     account_id TEXT NOT NULL,

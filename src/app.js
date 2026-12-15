@@ -803,8 +803,20 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   app.get('/api/v3/today', wrap(async (req, res) => {
     const { today, connections, flows, mylikes } = await getCtx(req.tenantId);
     const source = String(req.query.source || 'all');
-    const [data, accounts] = await Promise.all([req.query.list ? today.get(toId(req.query.list)) : today.latest(source), connections.linkedinAccounts().catch(() => [])]);
-    res.json({ ...(await withFlows(flows, data, mylikes)), accounts });
+    const [data, accounts, saved] = await Promise.all([req.query.list ? today.get(toId(req.query.list)) : today.latest(source),
+      connections.linkedinAccounts().catch(() => []), today.savedLists(source)]);
+    res.json({ ...(await withFlows(flows, data, mylikes)), accounts, saved });
+  }));
+  // Saved lists: kept until deleted, reopened without searching again.
+  app.put('/api/v3/today/lists/:id/save', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    const list = await today.saveList(toId(req.params.id), (req.body || {}).name);
+    res.json({ list, saved: await today.savedLists(list.source) });
+  }));
+  app.delete('/api/v3/today/lists/:id', wrap(async (req, res) => {
+    const { today } = await getCtx(req.tenantId);
+    await today.deleteList(toId(req.params.id));
+    res.json({ ok: true, saved: await today.savedLists(String(req.query.source || '') || null) });
   }));
   app.post('/api/v3/today/build', wrap(async (req, res) => {
     const { today, connections, prospects, viewers, flows, mylikes } = await getCtx(req.tenantId);
@@ -815,7 +827,7 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const via = source === 'discover' && b.via === 'clay' ? 'clay' : 'linkedin';
     const data = await today.build({ source, user: req.user, criteria: source === 'discover' ? b.criteria : undefined, prompt: source === 'discover' ? b.prompt : undefined, companyCriteria: !!b.companyCriteria, via });
     if (source === 'discover') { data.criteria = await today.getCriteria(); data.via = via; if (via === 'clay') data.clayQuery = await today.getClayQuery(); }
-    res.json({ ...(await withFlows(flows, data, mylikes)), scoring, accounts: await connections.linkedinAccounts().catch(() => []) });
+    res.json({ ...(await withFlows(flows, data, mylikes)), scoring, accounts: await connections.linkedinAccounts().catch(() => []), saved: await today.savedLists(source) });
   }));
   // ---------- Company criteria (under Context; each search can use them) ----------
   app.get('/api/v3/company-criteria', wrap(async (req, res) => {

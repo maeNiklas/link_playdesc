@@ -1221,15 +1221,118 @@ async function openV3Task(task) {
   showEngaged(task);
   showCompanyCriteria(task);
   window.scrollTo(0, 0);
+  v3.saved = [];
+  renderV3Saved();
+  showV3ListActions();
   try {
-    const d = await api('/v3/today?source=' + task);
+    const keep = openListPref(task);
+    let d;
+    if (keep) {
+      try { d = await api(`/v3/today?source=${task}&list=${keep}`); } catch { setOpenListPref(task, null); }
+    }
+    if (!d) d = await api('/v3/today?source=' + task);
     if (v3.task !== task) return;
     v3.data = d;
+    v3.saved = d.saved || [];
+    renderV3Saved();
+    showV3ListActions();
+    if (!d.list && v3.saved.length) { $('#v3-list').innerHTML = `<div class="tl-empty">Open one of your saved lists above, or ${task === 'discover' ? 'search again' : 'click <strong>Make a new list</strong>'}.</div>`; return; }
     if (!d.list && task === 'discover') { $('#v3-list').innerHTML = '<div class="tl-empty">Check who to search for above and click <strong>Search LinkedIn</strong>.</div>'; return; }
     if (!d.list) return buildV3List();
     renderV3();
   } catch (err) { $('#v3-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}</div>`; }
 }
+// ---------- Saved lists ----------
+const openListPref = (task) => { try { return Number(localStorage.getItem('pd_v3list:' + task)) || null; } catch { return null; } };
+function setOpenListPref(task, id) {
+  try { if (id) localStorage.setItem('pd_v3list:' + task, String(id)); else localStorage.removeItem('pd_v3list:' + task); } catch { /* ignoreras */ }
+}
+function showV3ListActions() {
+  const list = v3.data && v3.data.list;
+  $('#v3-save').hidden = !list;
+  $('#v3-delete').hidden = !list;
+  if (!list) return;
+  $('#v3-save').textContent = list.saved_at ? '✓ Saved' : '💾 Save list';
+  $('#v3-save').title = list.saved_at ? 'Saved – click to rename' : 'Keep this list until you delete it – reopen it later without searching again';
+}
+function renderV3Saved() {
+  const box = $('#v3-saved');
+  const saved = v3.saved || [];
+  box.hidden = !saved.length;
+  if (!saved.length) { box.innerHTML = ''; return; }
+  const current = v3.data && v3.data.list ? v3.data.list.id : null;
+  box.innerHTML = `<div class="v3-saved-head"><strong>Saved lists</strong> <span class="muted small">Kept until you delete them – opening one doesn't search again.</span></div>`
+    + saved.map((l) => {
+      const done = Math.min(l.total, (l.sent || 0) + (l.dismissed || 0));
+      const left = Math.max(0, l.total - done);
+      return `<div class="v3-saved-row${l.id === current ? ' is-current' : ''}">
+        <button type="button" class="link v3-saved-name" data-v3-open-list="${l.id}">${esc(l.name || `List from ${fmtDateTime(l.created_at)}`)}</button>
+        <span class="muted small">${fmtDateTime(l.created_at)} · ${l.total} ${l.total === 1 ? 'person' : 'people'} · ${left ? `${left} left` : 'all done ✓'}</span>
+        <span class="v3-saved-btns">${l.id === current ? '<span class="chip info">Open</span>' : `<button type="button" class="small" data-v3-open-list="${l.id}">Open</button>`}
+        <button type="button" class="small danger" data-v3-del-list="${l.id}">Delete</button></span>
+      </div>`;
+    }).join('');
+}
+async function openSavedList(id) {
+  const task = v3.task;
+  $('#v3-list').innerHTML = '<div class="tl-empty">Loading…</div>';
+  try {
+    const d = await api(`/v3/today?source=${task}&list=${id}`);
+    if (v3.task !== task) return;
+    setOpenListPref(task, id);
+    v3.data = d;
+    v3.saved = d.saved || v3.saved;
+    $('#v3-notice').innerHTML = '';
+    renderV3();
+    renderV3Saved();
+    window.scrollTo(0, 0);
+  } catch (err) { toast(err.message, true); }
+}
+async function saveV3List() {
+  const list = v3.data && v3.data.list;
+  if (!list) return;
+  const fallback = list.name || (v3.task === 'discover' && discoverPrompt() ? discoverPrompt().slice(0, 80) : `${V3_TASKS[v3.task].title} – ${fmtDateTime(list.created_at)}`);
+  const name = window.prompt(list.saved_at ? 'Rename the list' : 'Name the list', fallback);
+  if (name === null) return;
+  try {
+    const r = await api(`/v3/today/lists/${list.id}/save`, { method: 'PUT', body: { name: name.trim() || fallback } });
+    v3.data.list = { ...list, ...r.list };
+    v3.saved = r.saved || [];
+    setOpenListPref(v3.task, list.id);
+    renderV3();
+    renderV3Saved();
+    toast(list.saved_at ? 'Renamed.' : 'Saved – find it under Saved lists until you delete it.');
+  } catch (err) { toast(err.message, true); }
+}
+async function deleteV3List(id) {
+  const isOpen = v3.data && v3.data.list && v3.data.list.id === id;
+  const entry = (v3.saved || []).find((l) => l.id === id);
+  const name = entry ? (entry.name || 'this list') : 'this list';
+  if (!window.confirm(`Delete ${entry && entry.name ? `“${name}”` : name}? Unsent drafts on it are discarded. Messages already sent stay in Cool down and the Inbox.`)) return;
+  try {
+    const r = await api(`/v3/today/lists/${id}?source=${v3.task}`, { method: 'DELETE' });
+    v3.saved = r.saved || [];
+    if (openListPref(v3.task) === id) setOpenListPref(v3.task, null);
+    if (isOpen) {
+      v3.data = { ...v3.data, list: null, items: [] };
+      $('#v3-sub').textContent = '';
+      $('#v3-bulk').hidden = true;
+      setV3Step(1);
+      $('#v3-list').innerHTML = `<div class="tl-empty">The list was deleted. ${v3.saved.length ? `Open a saved list above, or ${v3.task === 'discover' ? 'search again' : 'click <strong>Make a new list</strong>'}` : v3.task === 'discover' ? 'Search again above' : 'Click <strong>Make a new list</strong> for a new one'}.</div>`;
+    }
+    showV3ListActions();
+    renderV3Saved();
+    toast('List deleted.');
+  } catch (err) { toast(err.message, true); }
+}
+$('#v3-save').addEventListener('click', saveV3List);
+$('#v3-delete').addEventListener('click', () => { if (v3.data && v3.data.list) deleteV3List(v3.data.list.id); });
+$('#v3-saved').addEventListener('click', (e) => {
+  const open = e.target.closest('[data-v3-open-list]');
+  if (open) { e.preventDefault(); openSavedList(Number(open.dataset.v3OpenList)); return; }
+  const del = e.target.closest('[data-v3-del-list]');
+  if (del) { e.preventDefault(); deleteV3List(Number(del.dataset.v3DelList)); }
+});
 async function buildV3List({ scan = false } = {}) {
   if (v3.building) return;
   const task = v3.task;
@@ -1262,7 +1365,14 @@ async function buildV3List({ scan = false } = {}) {
     }
     const d = await api('/v3/today/build', { body: { source: task, prompt: task === 'discover' ? discoverPrompt() : undefined, companyCriteria: useCompanyCriteria(), via: task === 'discover' ? discoverVia() : undefined } });
     if (task === 'discover') { if (d.via === 'clay') showClayUsed(d.clayQuery); else showDiscoverUsed(d.criteria); }
-    if (v3.task === task) { v3.data = d; renderV3(); $('#v3-notice').innerHTML = scoringNotice(d.scoring); }
+    if (v3.task === task) {
+      setOpenListPref(task, null);
+      v3.data = d;
+      v3.saved = d.saved || v3.saved;
+      renderV3();
+      renderV3Saved();
+      $('#v3-notice').innerHTML = scoringNotice(d.scoring);
+    }
   } catch (err) {
     if (v3.task === task) {
       $('#v3-list').innerHTML = `<div class="tl-empty error">${esc(err.message)}${/AI provider|Settings/.test(err.message) ? (state.me.role === 'admin' ? ' <a href="#" data-v3-go="settings">Open Settings</a>' : ' Ask an admin to connect the AI.') : ''}</div>`;
@@ -1277,15 +1387,16 @@ function setV3Step(n) {
 }
 function renderV3() {
   const d = v3.data;
+  showV3ListActions();
   if (!d || !d.list) return;
   const items = d.items;
   const drafts = items.filter((i) => i.draft).length;
   const sent = items.filter((i) => i.sent).length;
   const todo = items.filter((i) => !i.draft && !i.sent);
   setV3Step(!items.length ? 1 : todo.length === items.length ? 1 : drafts ? 3 : sent === items.length ? 3 : 2);
-  $('#v3-sub').textContent = items.length
+  $('#v3-sub').textContent = (d.list.saved_at ? `💾 ${d.list.name || 'Saved list'} · ` : '') + (items.length
     ? `${items.length} ${items.length === 1 ? 'person' : 'people'} picked from ${d.list.candidate_count} ${d.list.source === 'discover' ? (d.via === 'clay' ? 'found in Clay' : 'found on LinkedIn') : d.list.source === 'engaged' ? 'engaged in your topics' : 'with signals'} · made ${fmtDateTime(d.list.created_at)}${d.list.company_criteria ? ' · filtered by your company criteria' : ''}${d.list.provider === 'fallback' ? ' (AI ranking failed – sorted by signal score)' : ''} · ${sent} sent`
-    : `Made ${fmtDateTime(d.list.created_at)}`;
+    : `Made ${fmtDateTime(d.list.created_at)}`);
   const unchecked = crit.text ? items.filter((i) => !(i.research && i.research.criteriaCurrent && i.research.status !== 'failed')).length : 0;
   $('#v3-bulk').hidden = !todo.length && !unchecked;
   $('#v3-write-all').hidden = !todo.length;
