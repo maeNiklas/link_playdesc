@@ -814,3 +814,11 @@ button.ghost { background: transparent; border-color: transparent; color: var(--
 .heat-part-bar i { display: block; height: 100%; }
 .heat-part-bar i.ok { background: var(--ok); } .heat-part-bar i.warn { background: #eab308; } .heat-part-bar i.bad { background: var(--bad); }
 @media (max-width: 640px) { .heat-ends span:nth-child(2), .heat-ends span:nth-child(3) { display: none; } .heat-part { grid-template-columns: minmax(0, 1fr) 70px auto; } }
+
+/* The (i) next to the heat meter */
+.info-btn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0; margin-left: 4px; border-radius: 50%; border: 1.5px solid var(--muted); background: var(--bg); color: var(--muted); font: italic 700 12px/1 Georgia, 'Times New Roman', serif; vertical-align: middle; cursor: pointer; }
+.info-btn:hover, .info-btn[aria-expanded="true"] { border-color: var(--sky-strong); color: var(--sky-strong); background: var(--sky-soft); }
+.heat-info { margin-top: 10px; padding: 12px 14px; border: 1px solid var(--sky); border-radius: var(--radius); background: var(--info-bg); font-size: 14px; line-height: 1.5; }
+.heat-info p { margin: 8px 0 0; }
+.heat-info-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.heat-info-quote { font-style: italic; }

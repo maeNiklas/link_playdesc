@@ -809,6 +809,15 @@ function heatCard(a) {
     <details class="heat-details"><summary class="small">What counts (last 24 hours)</summary>${parts}<p class="muted small">The limits are LinkupAPI's conservative recommendations per account. Messages and connection requests count from midnight in your time zone.</p></details>
   </div>`;
 }
+function toggleHeatInfo(open) {
+  const box = $('#v3-heat-info');
+  const show = open ?? box.hidden;
+  box.hidden = !show;
+  $('#v3-heat-info-btn').setAttribute('aria-expanded', String(show));
+  if (show) box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+$('#v3-heat-info-btn').addEventListener('click', () => toggleHeatInfo());
+$('#v3-heat-info-close').addEventListener('click', () => { toggleHeatInfo(false); $('#v3-heat-info-btn').focus(); });
 async function loadHeat() {
   const box = $('#v3-heat');
   clearTimeout(heatTimer);

@@ -149,8 +149,16 @@
         </div>
         <section class="v3-heat" id="v3-heat" hidden>
           <div class="v3-limits-head">
-            <h2>How hot is your LinkedIn account?</h2>
+            <h2>How hot is your LinkedIn account? <button type="button" class="info-btn" id="v3-heat-info-btn" aria-expanded="false" aria-controls="v3-heat-info" title="About LinkedIn limits and the risks">i</button></h2>
             <span class="small muted" id="v3-heat-updated"></span>
+          </div>
+          <div class="heat-info" id="v3-heat-info" role="region" aria-label="About LinkedIn limits and the risks" hidden>
+            <div class="heat-info-head"><strong>About LinkedIn limits and the risks</strong><button type="button" class="link small" id="v3-heat-info-close">Close</button></div>
+            <p><strong>All overuse of LinkedIn can get an account paused – or even suspended.</strong> This applies whether you send too many connection requests and messages by hand on LinkedIn or through a third-party tool.</p>
+            <p>playdesc talks to LinkedIn through LinkupAPI, using your own LinkedIn account. We keep every account well within LinkupAPI's conservative recommendations: at most 20 LinkedIn calls a minute, random pauses before each send, daily limits that follow your LinkedIn plan, and automatic quarantine as soon as LinkedIn pushes back. This meter shows how close you are, so you can slow down in time.</p>
+            <p>LinkedIn's User Agreement restricts automated activity on the platform, so tools like this always carry some risk. The best protection is to stay well within the limits – which is what everything on this page is built for.</p>
+            <p class="heat-info-quote">“I have personally used this kind of tool since 2022 and never had any problems.” <span class="muted">– Niklas, founder of playdesc</span></p>
+            <p class="muted small">We take no responsibility for what happens to your LinkedIn account, but we have done everything we can to make sure it doesn't happen. Always be aware of these risks.</p>
           </div>
           <p class="small muted">Everything playdesc does on LinkedIn counts – searches, profile visits, reading posts, messages and connection requests. playdesc never makes more than <span id="v3-heat-cap">20</span> LinkedIn calls a minute per account and slows down by itself. If LinkedIn pushes back, the account goes into quarantine automatically.</p>
           <div id="v3-heat-list"></div>
