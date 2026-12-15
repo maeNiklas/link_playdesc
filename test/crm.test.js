@@ -153,3 +153,59 @@ test('the app: admins connect a CRM, every user can run CRM Sync', async () => {
     assert.equal((await call('/api/v2/crm', { cookie: lisa })).body.hubspot.keyHint, '');
   } finally { server.close(); }
 });
+
+test('Attio Create: makes the person and their company, links them, and never makes a duplicate', async () => {
+  const db = await memDb();
+  const { calls, fetchImpl } = recorder();
+  const crm = createCrmService({ db, secret: 's', fetchImpl, log: () => {} });
+  await crm.connect('attio', 'attio-key-1234567890');
+  const erik = { name: 'Erik Lund', profileUrl: 'https://www.linkedin.com/in/erik-lund/', headline: 'CEO at Greenline | Climate tech' };
+  const before = await crm.lookup(erik);
+  assert.equal(before.results[0].person, null);
+  assert.equal(before.results[0].canCreate, true);
+  assert.equal(before.person.title, 'CEO');
+  assert.equal(before.person.company, 'Greenline');
+
+  const made = await crm.create('attio', erik, { by: 'Lisa' });
+  assert.equal(made.existed, false);
+  assert.equal(made.company.created, true);
+  assert.match(made.person.url, /app\.attio\.com\/test-workspace\/person\/pnew/);
+  const posts = calls.filter((c) => c.method === 'POST' && /\/records$/.test(c.url));
+  assert.deepEqual(posts.map((c) => c.url.split('/')[5]), ['companies', 'people']);
+  assert.deepEqual(posts[0].body, { data: { values: { name: 'Greenline' } } });
+  assert.deepEqual(posts[1].body.data.values, {
+    name: [{ first_name: 'Erik', last_name: 'Lund', full_name: 'Erik Lund' }],
+    company: [{ target_object: 'companies', target_record_id: made.company.id }],
+    job_title: 'CEO', linkedin: 'https://www.linkedin.com/in/erik-lund/',
+  });
+
+  // Now found, and a second click doesn't create another
+  const after = await crm.lookup(erik);
+  assert.equal(after.results[0].person.name, 'Erik Lund');
+  const again = await crm.create('attio', erik);
+  assert.equal(again.existed, true);
+  assert.equal(calls.filter((c) => c.method === 'POST' && /\/records$/.test(c.url)).length, 2);
+
+  // An existing company is linked, not made again
+  const anna2 = await crm.create('attio', { name: 'Sara Nord', company: 'Nordbyte AB' });
+  assert.equal(anna2.company.created, false);
+  assert.equal(anna2.company.id, 'c1');
+
+  await assert.rejects(crm.create('hubspot', erik), /only available for Attio/);
+  await assert.rejects(crm.create('attio', { profileUrl: erik.profileUrl }), /needs a name/);
+});
+
+test('Attio Create: a read-only key gets a clear message, a missing attribute is skipped', async () => {
+  const db = await memDb();
+  const inner = mockFetch();
+  let readOnly = false;
+  const fetchImpl = async (url, opts) => (readOnly && opts.method === 'POST' && /\/records$/.test(url) ? { ok: false, status: 403, statusText: '', text: async () => '{"message":"Forbidden"}' } : inner(url, opts));
+  const crm = createCrmService({ db, secret: 's', fetchImpl, log: () => {} });
+  await crm.connect('attio', 'attio-key-1234567890');
+  readOnly = true;
+  await assert.rejects(crm.create('attio', { name: 'Per Holm', headline: 'CTO' }), (e) => e.status === 400 && /Read-write/.test(e.message));
+  readOnly = false;
+  const r = await crm.create('attio', { name: 'Bad-attr Person', headline: 'Founder' });
+  assert.equal(r.existed, false);
+  assert.equal(r.company, null);
+});

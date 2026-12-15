@@ -460,13 +460,13 @@
             </div>
             <div class="panel" id="crm-panel">
               <h2>CRM</h2>
-              <p class="small muted">Connect your CRM to get a <strong>CRM Sync</strong> button on every contact. It checks whether the person and their company are in the CRM and shows the history there – notes, emails, calls, meetings, tasks and deals. playdesc only reads from the CRM, it never changes anything. Keys are stored encrypted and never shown again in full.</p>
+              <p class="small muted">Connect your CRM to get a <strong>CRM Sync</strong> button on every contact. It checks whether the person and their company are in the CRM and shows the history there – notes, emails, calls, meetings, tasks and deals. playdesc only reads from the CRM – the one exception is <strong>Create</strong> in Attio, which adds a person who isn't there yet when you click it. Keys are stored encrypted and never shown again in full.</p>
               <div class="ai-grid">
                 <div class="ai-box" data-crm-box="attio">
                   <div class="ai-head"><strong>Attio</strong> <span id="crm-attio-status"></span></div>
                   <div class="muted small" id="crm-attio-account"></div>
                   <input type="password" id="crm-attio-key" placeholder="Attio API key" autocomplete="off">
-                  <p class="small muted crm-help">In Attio: <em>Workspace settings → Developers → New access token</em>. Give it <em>Read</em> access to records, object configuration, list entries, list configuration, notes and tasks.</p>
+                  <p class="small muted crm-help">In Attio: <em>Workspace settings → Developers → New access token</em>. Give it <em>Read</em> access to object configuration, list entries, list configuration, notes and tasks, and <em>Read-write</em> access to records so <strong>Create</strong> can add people and companies.</p>
                   <div class="row"><button type="button" class="primary small" data-crm-save="attio">Connect</button><button type="button" class="small" data-crm-test="attio">Test</button><button type="button" class="small danger" data-crm-remove="attio">Remove</button></div>
                 </div>
                 <div class="ai-box" data-crm-box="hubspot">

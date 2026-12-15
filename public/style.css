@@ -1022,3 +1022,5 @@ dialog.crm-dialog { width: min(720px, calc(100vw - 24px)); max-width: none; }
 .crm-h-top { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .crm-h-text { font-size: 13px; color: #374151; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .crm-deals li { font-size: 13.5px; overflow-wrap: anywhere; }
+.crm-create { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 4px 0 10px; padding: 10px 12px; border: 1px dashed var(--line, #d9dde3); border-radius: 10px; background: var(--soft, #f7f8fa); }
+.crm-create .muted { flex: 1 1 220px; }

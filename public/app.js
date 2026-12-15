@@ -2544,10 +2544,15 @@ function crmResult(r, p) {
   }).join('');
   const deals = (r.deals || []).map((d) => `<li><strong>${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</strong> <span class="muted small">${[d.stage, d.amount, d.closeDate ? `closes ${crmDate(d.closeDate)}` : ''].filter(Boolean).map(esc).join(' · ')}</span></li>`).join('');
   const nothing = !r.person && !r.company;
+  const create = !r.person && r.canCreate && p.name
+    ? `<div class="crm-create"><button type="button" class="primary small" data-crm-create="${esc(r.provider)}">Create</button>
+        <span class="muted small">Adds ${esc(p.name)}${p.title ? ` (${esc(p.title)})` : ''} to ${esc(r.label)}${r.company ? `, linked to ${esc(r.company.name || p.company)}` : p.company ? `, and ${esc(p.company)} as a new company` : ''}${p.profileUrl ? ', with the LinkedIn profile' : ''}.</span></div>`
+    : '';
   return `<section class="crm-sec">
     <h3>${esc(r.label)}${r.account ? ` <span class="muted small">· ${esc(r.account)}</span>` : ''}</h3>
     ${crmRecord(r.person, 'person', r.label, p.name)}
     ${crmRecord(r.company, 'company', r.label, r.company ? '' : (p.company || ''))}
+    ${create}
     ${deals ? `<div class="crm-sub">Deals</div><ul class="crm-deals">${deals}</ul>` : ''}
     ${nothing ? '' : history ? `<div class="crm-sub">History <span class="muted small">– newest first</span></div><ul class="crm-history">${history}</ul>` : '<p class="muted small">No notes, emails, calls, meetings or tasks on them in the CRM.</p>'}
   </section>`;
@@ -2561,11 +2566,26 @@ async function crmDialog(p) {
   d.classList.add('crm-dialog');
   d.onclose = () => d.classList.remove('crm-dialog');
   d.returnValue = ''; d.showModal();
+  await crmLoad(p);
+}
+async function crmLoad(p) {
   try {
     const r = await api('/v2/crm/sync', { body: p });
     const box = $('#crm-body');
     if (!box) return;
     box.innerHTML = r.results.map((x) => crmResult(x, r.person)).join('') + `<p class="muted small">Checked ${esc(new Date(r.checkedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}${r.person.company ? ` · company: ${esc(r.person.company)}` : ''}</p>`;
+    box.querySelectorAll('[data-crm-create]').forEach((b) => b.addEventListener('click', async () => {
+      const label = b.dataset.crmCreate === 'attio' ? 'Attio' : 'the CRM';
+      b.disabled = true; b.textContent = 'Creating…';
+      try {
+        const c = await api(`/v2/crm/${b.dataset.crmCreate}/create`, { body: { ...p, ...r.person } });
+        toast(c.existed ? `${c.person.name} was already in ${label}` : `${c.person.name} created in ${label}${c.company && c.company.created ? ` together with ${c.company.name}` : ''}`);
+        await crmLoad(p);
+      } catch (err) {
+        toast(err.message, true);
+        b.disabled = false; b.textContent = 'Create';
+      }
+    }));
   } catch (err) {
     const box = $('#crm-body');
     if (box) box.innerHTML = `<div class="notice error">${esc(err.message)}</div>`;

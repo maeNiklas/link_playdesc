@@ -36,6 +36,13 @@ const sameText = (a, b) => clean(a).toLowerCase() === clean(b).toLowerCase();
 const looseCompany = (s) => clean(s).toLowerCase().replace(/\b(ab|inc|ltd|llc|gmbh|as|oy|aps|group|sweden|sverige)\b\.?/g, '').replace(/[^a-z0-9åäöæøü]+/g, '');
 const companyMatches = (a, b) => !!a && !!b && (looseCompany(a) === looseCompany(b) || looseCompany(a).includes(looseCompany(b)) || looseCompany(b).includes(looseCompany(a)));
 /** "Head of Sales at Nordbyte AB | Speaker" → "Nordbyte AB". */
+/** "Head of Sales at Nordbyte | Outbound nerd" → "Head of Sales". */
+function titleFromHeadline(headline) {
+  const h = clean(headline, 300);
+  if (!h) return '';
+  const m = h.match(/^(.+?)\s(?:at|@|på|hos|bei|chez)\s/i);
+  return clean((m ? m[1] : h).split(/\s[|·•]\s/)[0], 120);
+}
 function companyFromHeadline(headline) {
   const m = String(headline || '').match(/\s(?:at|@|på|hos|bei|chez)\s+([^|·•,;–—()]+)/i);
   return m ? clean(m[1], 120) : '';
@@ -217,12 +224,50 @@ function createAttio(http) {
     }
     return out;
   }
+  /** Creates the person (and their company if it isn't there yet). Returns what already existed instead of making a duplicate. */
+  async function create(person) {
+    const w = await workspace();
+    const existing = await findPerson(person);
+    if (existing) {
+      const id = existing.record.id.record_id;
+      return { account: w.workspace_name || '', existed: true, person: { id, name: attioText(existing.record.values, 'name') || person.name, url: await recordUrl('people', id) } };
+    }
+    let company = null;
+    if (person.company || person.domain) {
+      const c = await findCompany({ company: person.company, domain: person.domain });
+      if (c) company = { id: c.record.id.record_id, name: attioText(c.record.values, 'name') || person.company, created: false };
+      else if (person.company) {
+        const values = { name: person.company };
+        if (person.domain) values.domains = [{ domain: person.domain }];
+        const r = await http('POST', '/v2/objects/companies/records', { data: { values } });
+        company = { id: r.data.id.record_id, name: person.company, created: true };
+      }
+      if (company) company.url = await recordUrl('companies', company.id);
+    }
+    const n = splitName(person.name);
+    const values = { name: [{ first_name: n.first, last_name: n.last, full_name: n.full }] };
+    const optional = {};
+    if (person.email) values.email_addresses = [{ email_address: person.email }];
+    if (company) values.company = [{ target_object: 'companies', target_record_id: company.id }];
+    if (person.title) optional.job_title = person.title;
+    if (person.profileUrl) optional.linkedin = person.profileUrl;
+    let r;
+    try {
+      r = await http('POST', '/v2/objects/people/records', { data: { values: { ...values, ...optional } } });
+    } catch (err) {
+      // A workspace that has removed or renamed job title / LinkedIn: create the person without them.
+      if (fatal(err) || !Object.keys(optional).length) throw err;
+      r = await http('POST', '/v2/objects/people/records', { data: { values } });
+    }
+    const id = r.data.id.record_id;
+    return { account: w.workspace_name || '', existed: false, person: { id, name: n.full, url: await recordUrl('people', id) }, company };
+  }
   async function verify() {
     const w = await http('GET', '/v2/self');
     if (!w || w.active === false) throw httpError(401, 'Attio says this API key is not active.');
     return { name: w.workspace_name || '', slug: w.workspace_slug || '' };
   }
-  return { lookup, verify };
+  return { lookup, verify, create };
 }
 
 // ---------------------------------------------------------------- HubSpot
@@ -379,6 +424,7 @@ function createHubspot(http) {
 /** A fake Attio and HubSpot for test mode: a known person (Anna Svensson at Nordbyte AB) with some history. */
 function mockFetch() {
   const now = Date.now();
+  const created = []; // records "created" in the fake Attio, so a later lookup finds them
   const ago = (d) => new Date(now - d * 86400000).toISOString();
   const json = (data, status = 200) => ({ ok: status < 400, status, statusText: '', text: async () => JSON.stringify(data) });
   return async (url, opts = {}) => {
@@ -390,6 +436,23 @@ function mockFetch() {
     const isAnna = /anna|svensson|nordbyte/.test(text);
     if (u.hostname === 'api.attio.com') {
       const p = u.pathname;
+      if (opts.method === 'POST' && /^\/v2\/objects\/(people|companies)\/records$/.test(p)) {
+        const object = p.split('/')[3];
+        if (/bad-attr/.test(text) && body.data.values.job_title) return json({ message: 'Cannot find attribute with slug/ID "job_title".' }, 400);
+        const rec = { object, id: { record_id: `${object[0]}new${created.length + 1}` }, created_at: new Date(now).toISOString(), values: body.data.values };
+        created.push(rec);
+        return json({ data: { id: rec.id, created_at: rec.created_at, values: {} } });
+      }
+      if (/\/records\/query$/.test(p) && !isAnna) {
+        const object = p.split('/')[3];
+        const hits = created.filter((r) => r.object === object && (object === 'people'
+          ? text.includes(String(r.values.name[0].first_name).toLowerCase()) && text.includes(String(r.values.name[0].last_name).toLowerCase())
+          : text.includes(String(r.values.name).toLowerCase())));
+        if (hits.length) return json({ data: hits.map((r) => ({ id: r.id, created_at: r.created_at, values: object === 'people' ? { name: [{ full_name: r.values.name[0].full_name }], company: r.values.company || [] } : { name: [{ value: r.values.name }] } })) });
+      }
+      const own = p.match(/^\/v2\/objects\/(people|companies)\/records\/(\w+)$/);
+      const ownRec = own && created.find((r) => r.id.record_id === own[2]);
+      if (ownRec) return json({ data: { id: ownRec.id, created_at: ownRec.created_at, values: { name: [{ value: ownRec.values.name }] } } });
       if (p === '/v2/self') return json({ active: true, workspace_name: 'Test workspace', workspace_slug: 'test-workspace', workspace_id: 'w1' });
       if (p === '/v2/objects/people/records/query') return json({ data: isAnna && !/companies/.test(p) ? [{ id: { record_id: 'p1' }, created_at: ago(200), values: {
         name: [{ full_name: 'Anna Svensson', first_name: 'Anna', last_name: 'Svensson', attribute_type: 'personal-name' }], job_title: [{ value: 'Head of Sales', attribute_type: 'text' }], linkedin: [{ value: 'https://www.linkedin.com/in/anna-svensson-123', attribute_type: 'text' }],
@@ -434,6 +497,17 @@ function mockFetch() {
 }
 
 // ---------------------------------------------------------------- Service
+
+function normalize(person = {}) {
+  const profileUrl = clean(person.profileUrl, 400);
+  return {
+    name: clean(person.name, 200), profileUrl: /^https?:\/\/([\w-]+\.)?linkedin\.com\//i.test(profileUrl) ? profileUrl : '',
+    company: clean(person.company, 200) || companyFromHeadline(person.headline),
+    title: clean(person.title, 120) || titleFromHeadline(person.headline),
+    email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(person.email || '').trim()) ? String(person.email).trim().toLowerCase() : '',
+    domain: clean(person.domain, 200).toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, ''),
+  };
+}
 
 function createCrmService({ db, secret, fetchImpl = fetch, mock = false, log = console.log }) {
   const box = createSecretBox(`${secret}:crm`);
@@ -483,13 +557,27 @@ function createCrmService({ db, secret, fetchImpl = fetch, mock = false, log = c
     return { ok: true, account: await client(provider, key).verify() };
   }
 
+  /** Creates the contact in a CRM (Attio for now). */
+  async function create(provider, person, { by = '' } = {}) {
+    if (provider !== 'attio') throw httpError(400, 'Creating contacts is only available for Attio so far.');
+    const p = normalize(person);
+    if (!splitName(p.name).first) throw httpError(400, 'The contact needs a name to be created in Attio.');
+    const c = await load();
+    const key = c[provider] && box.open(c[provider].key);
+    if (!key) throw httpError(400, 'Attio isn\'t connected.');
+    try {
+      const r = await client(provider, key).create(p);
+      log(`CRM create in Attio: ${p.name}${r.existed ? ' (already there)' : ''}${r.company && r.company.created ? ` + company ${r.company.name}` : ''} by ${by || '?'}`);
+      return { provider, label: PROVIDERS[provider].label, ...r };
+    } catch (err) {
+      if (err.upstream === 403) throw httpError(400, 'Attio said the key may only read. Give the access token Read-write access to records in Attio (Workspace settings → Developers), then try again.');
+      throw err;
+    }
+  }
+
   /** Looks the person (and their company) up in every connected CRM. */
   async function lookup(person) {
-    const p = {
-      name: clean(person.name, 200), profileUrl: clean(person.profileUrl, 400), company: clean(person.company, 200) || companyFromHeadline(person.headline),
-      email: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(person.email || '').trim()) ? String(person.email).trim().toLowerCase() : '',
-      domain: clean(person.domain, 200).toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, ''),
-    };
+    const p = normalize(person);
     if (!p.name && !p.profileUrl && !p.email) throw httpError(400, 'Nothing to look up – the contact has no name or LinkedIn profile.');
     const c = await load();
     const connected = Object.keys(PROVIDERS).filter((k) => c[k] && box.open(c[k].key));
@@ -500,7 +588,7 @@ function createCrmService({ db, secret, fetchImpl = fetch, mock = false, log = c
         const r = await client(provider, box.open(c[provider].key)).lookup(p);
         r.history = r.history.filter((h) => h.at).sort(byNewest).slice(0, HISTORY_MAX);
         r.deals.sort(byNewest);
-        return { ...base, ...r };
+        return { ...base, canCreate: provider === 'attio', ...r };
       } catch (err) {
         log(`CRM Sync with ${PROVIDERS[provider].label} failed: ${err.message}`);
         return { ...base, error: err.message };
@@ -509,7 +597,7 @@ function createCrmService({ db, secret, fetchImpl = fetch, mock = false, log = c
     return { person: p, results, checkedAt: new Date().toISOString() };
   }
 
-  return { publicConfig, connect, disconnect, test, lookup };
+  return { publicConfig, connect, disconnect, test, lookup, create };
 }
 
-module.exports = { createCrmService, linkedinHandle, companyFromHeadline, PROVIDERS, mockFetch };
+module.exports = { createCrmService, linkedinHandle, companyFromHeadline, titleFromHeadline, PROVIDERS, mockFetch };

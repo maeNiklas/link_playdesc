@@ -629,6 +629,11 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const { crm } = await getCtx(req.tenantId);
     res.json(await crm.test(crmProvider(req)));
   }));
+  app.post('/api/v2/crm/:provider/create', wrap(async (req, res) => {
+    const { crm } = await getCtx(req.tenantId);
+    const b = req.body || {};
+    res.json(await crm.create(crmProvider(req), { name: b.name, profileUrl: b.profileUrl, company: b.company, headline: b.headline, title: b.title, email: b.email, domain: b.domain }, { by: req.user }));
+  }));
   app.post('/api/v2/crm/sync', wrap(async (req, res) => {
     const { crm } = await getCtx(req.tenantId);
     const b = req.body || {};
