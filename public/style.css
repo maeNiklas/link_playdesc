@@ -947,3 +947,9 @@ details.v3-limits > p { margin-top: 0; }
 .cap-week.error { color: var(--bad); }
 .cap-row.full .cap-name { color: var(--bad); }
 .cap-week { grid-column: 1 / -1; }
+
+/* Hover on the home cards: keep their own background (the global button:hover would turn the dark hero white) */
+.v3-tasks .v3-task:hover { background: #fff; }
+.v3-tasks .v3-hero:hover { color: #fff;
+  background: radial-gradient(120% 140% at 100% 0%, rgba(56, 189, 248, .75) 0%, rgba(56, 189, 248, 0) 60%), linear-gradient(135deg, #0f1a2e 0%, #164075 60%, #0284c7 100%); }
+.v3-tasks .v3-hero:hover .v3-hero-go { background: var(--sky-soft); }
