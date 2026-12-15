@@ -158,6 +158,7 @@ function mockFetch() {
     ] });
     const run = p.match(/^\/routines\/([^/]+)\/run$/);
     if (run && opts.method === 'POST') {
+      if (/missing/.test(run[1])) return json({ message: 'Routine not found' }, 404);
       const id = `run_${++n}`;
       const item = body.items[0];
       const name = String(item.inputs.full_name || item.inputs.name || '');
@@ -197,6 +198,9 @@ function mockFetch() {
 
 // ---------------------------------------------------------------- Service
 
+/** The routine id in a URL path: everything encoded except the colon, as in Clay's docs (/routines/function:t_abc/run). */
+const routinePath = (id) => encodeURIComponent(id).replace(/%3A/gi, ':');
+
 /** A routine id as Clay wants it: "function:t_…" or "workflow:wf_…" (a bare t_… or wf_… gets its prefix). */
 function routineId(raw) {
   let id = String(raw || '').trim();
@@ -226,7 +230,7 @@ function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = 
     return { c, http: makeHttp(key, doFetch) };
   }
   const mask = (k) => (k ? `${k.slice(0, 4)}…${k.slice(-4)}` : '');
-  const routineInfo = (r) => (r ? { id: r.id, name: r.name, manual: !!r.manual, inputs: r.inputs, missing: r.inputs.filter((i) => i.required && !i.field).map((i) => i.label || i.name),
+  const routineInfo = (r) => (r ? { id: r.id, name: r.name, manual: !!r.manual, notListed: !!r.notListed, inputs: r.inputs, missing: r.inputs.filter((i) => i.required && !i.field).map((i) => i.label || i.name),
     unfilled: r.inputs.filter((i) => !i.required && !i.field).map((i) => i.name) } : null);
 
   async function publicConfig() {
@@ -301,7 +305,7 @@ function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = 
         // The admin's input names win; anything Clay's list says about them (required, label) is kept.
         const known = new Map(((listed && listed.inputs) || []).map((i) => [i.name, i]));
         const inputs = names.map((n) => { const k = known.get(n); return k || { name: n, required: false, label: '', field: mapInputs({ [n]: {} })[0].field }; });
-        c[kind] = { id, name: clean(name, 160) || (listed && listed.name) || id, inputs, manual: true };
+        c[kind] = { id, name: clean(name, 160) || (listed && listed.name) || id, inputs, manual: true, notListed: !listError && !listed };
       } else {
         if (listError && ![400, 404].includes(listError.status)) throw listError;
         throw httpError(400, `Couldn't read the inputs of “${id}” from Clay. Write its input names too, e.g. full_name, company_domain.`);
@@ -329,7 +333,18 @@ function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = 
     const { inputs, missing } = buildInputs(routine.inputs || [], p);
     if (missing.length) throw httpError(400, `“${routine.name}” in Clay needs ${missing.join(', ')}, and the contact doesn't have it.`);
     if (!Object.keys(inputs).length) throw httpError(400, `Nothing to send to “${routine.name}” – none of its inputs match the contact.`);
-    const r = (await http('POST', `/routines/${encodeURIComponent(routine.id)}/run`, { items: [{ id: crypto.randomUUID().slice(0, 32), inputs }] })).data || {};
+    let r;
+    try {
+      // The id goes into the path as Clay documents it ("function:t_…"), the colon not encoded.
+      r = (await http('POST', `/routines/${routinePath(routine.id)}/run`, { items: [{ id: crypto.randomUUID().slice(0, 32), inputs }] })).data || {};
+    } catch (err) {
+      if (err.upstream === 404) {
+        const ws = c.account && c.account.workspace;
+        throw httpError(400, `Clay can't find the routine “${routine.id}”${ws ? ` in the workspace ${ws}, which the API key belongs to` : ''}. Check the id under Settings → Clay – it must come from ${ws ? `the ${ws} workspace` : 'the same workspace as the key'} and start with function: or workflow:.`);
+      }
+      throw err;
+    }
+    r = r || {};
     if (!r.routine_run_id) throw httpError(502, 'Clay did not start the run.');
     return { runId: r.routine_run_id, routine, p, http };
   }

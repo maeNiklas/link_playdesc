@@ -2527,6 +2527,7 @@ function setClayState(c) {
   clayState.on = !!(c && c.connected);
   clayState.enrich = clayState.on && c.enrich ? c.enrich.name : '';
   clayState.send = clayState.on && c.send ? c.send.name : '';
+  clayState.workspace = clayState.on && c.account ? c.account.workspace : '';
   const wrap = $('#v3-discover-via-wrap');
   if (wrap) { wrap.hidden = !clayState.on; if (!clayState.on) $('#v3-discover-via').value = 'linkedin'; updateDiscoverGo(); }
 }
@@ -2598,7 +2599,7 @@ async function loadClaySettings() {
 function clayFillText(r) {
   if (!r) return '';
   const used = (r.inputs || []).filter((i) => i.field).map((i) => `${esc(i.name)} ← ${CLAY_FIELD[i.field] || i.field}`);
-  return `${used.length ? `Fills: ${used.join(', ')}.` : 'None of its inputs match contact fields.'}${r.unfilled && r.unfilled.length ? ` Left empty: ${esc(r.unfilled.join(', '))} (no matching contact field).` : ''}${r.missing && r.missing.length ? ` <span class="error">Needs ${esc(r.missing.join(', '))}, which playdesc can't fill – use another routine or rename the input in Clay.</span>` : ''}`;
+  return `${r.notListed ? `<span class="error">Clay doesn't list this routine for ${esc((clayState.workspace) || 'the workspace of your API key')} – check that the id comes from that workspace.</span> ` : ''}${used.length ? `Fills: ${used.join(', ')}.` : 'None of its inputs match contact fields.'}${r.unfilled && r.unfilled.length ? ` Left empty: ${esc(r.unfilled.join(', '))} (no matching contact field).` : ''}${r.missing && r.missing.length ? ` <span class="error">Needs ${esc(r.missing.join(', '))}, which playdesc can't fill – use another routine or rename the input in Clay.</span>` : ''}`;
 }
 const CLAY_FIELD = { profileUrl: 'LinkedIn URL', name: 'full name', first: 'first name', last: 'last name', company: 'company name', domain: 'company domain', title: 'job title', email: 'email', headline: 'LinkedIn headline' };
 function fillClayRoutines(c) {

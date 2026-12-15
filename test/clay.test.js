@@ -73,7 +73,7 @@ test('Clay: connect (verified, encrypted), pick functions, enrich, send, search'
   assert.equal(r.ok, true);
   assert.equal(r.email, 'erik@greenline.example');
   assert.equal(r.phone, '+46 70 123 45 67');
-  const run = calls.find((c) => /\/routines\/function%3At_email\/run$/.test(c.url));
+  const run = calls.find((c) => /\/routines\/function:t_email\/run$/.test(c.url));
   assert.deepEqual(run.body.items[0].inputs, { full_name: 'Erik van Lund', company_domain: 'greenline.example', linkedin_url: erik.profileUrl });
   // Saved for the contact – CRM Sync uses the email
   assert.equal((await clay.savedEnrichment('https://linkedin.com/in/erik-lund')).email, 'erik@greenline.example');
@@ -106,13 +106,17 @@ test('Clay: connect (verified, encrypted), pick functions, enrich, send, search'
 
   // A routine Clay doesn't list: the admin writes its inputs
   const m = await clay.setRoutine('send', 'wf_custom1', { inputs: 'linkedin_url, first_name, favourite_colour' });
-  assert.deepEqual(m.send, { id: 'workflow:wf_custom1', name: 'workflow:wf_custom1', manual: true,
+  assert.deepEqual(m.send, { id: 'workflow:wf_custom1', name: 'workflow:wf_custom1', manual: true, notListed: true,
     inputs: [{ name: 'linkedin_url', required: false, label: '', field: 'profileUrl' }, { name: 'first_name', required: false, label: '', field: 'first' }, { name: 'favourite_colour', required: false, label: '', field: null }],
     missing: [], unfilled: ['favourite_colour'] });
   await clay.send(erik);
   const wf = calls.filter((c) => /wf_custom1\/run$/.test(c.url)).pop();
-  assert.ok(wf.url.endsWith('/routines/workflow%3Awf_custom1/run'));
+  assert.ok(wf.url.endsWith('/routines/workflow:wf_custom1/run'), wf.url);
   assert.deepEqual(wf.body.items[0].inputs, { linkedin_url: erik.profileUrl, first_name: 'Erik' });
+  assert.equal(m.send.notListed, true);
+  // An id Clay doesn't know: a clear message naming the key's workspace
+  await clay.setRoutine('send', 'workflow:wf_missing', { inputs: 'linkedin_url' });
+  await assert.rejects(clay.send(erik), (e) => e.status === 400 && /can't find the routine “workflow:wf_missing” in the workspace Test Clay workspace/.test(e.message));
   // Written inputs for a listed routine replace its listed ones
   assert.deepEqual((await clay.setRoutine('send', 'function:t_push', { inputs: 'name' })).send.inputs.map((i) => i.name), ['name']);
 
