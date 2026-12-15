@@ -605,6 +605,36 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json(await ai.test(provider));
   }));
 
+  // ---------- CRM: Attio and HubSpot (admins connect, everyone can run CRM Sync on a contact) ----------
+  const crmProvider = (req) => {
+    const p = String(req.params.provider || '').toLowerCase();
+    if (p !== 'attio' && p !== 'hubspot') throw httpError(404, 'Unknown CRM – pick Attio or HubSpot.');
+    return p;
+  };
+  app.get('/api/v2/crm', wrap(async (req, res) => {
+    const { crm } = await getCtx(req.tenantId);
+    const cfg = await crm.publicConfig();
+    if (req.account.role !== 'admin') for (const c of Object.values(cfg)) { c.keyHint = ''; c.connectedBy = null; }
+    res.json(cfg);
+  }));
+  app.put('/api/v2/crm/:provider', requireAdmin, wrap(async (req, res) => {
+    const { crm } = await getCtx(req.tenantId);
+    res.json(await crm.connect(crmProvider(req), (req.body || {}).key, { by: req.user }));
+  }));
+  app.delete('/api/v2/crm/:provider', requireAdmin, wrap(async (req, res) => {
+    const { crm } = await getCtx(req.tenantId);
+    res.json(await crm.disconnect(crmProvider(req)));
+  }));
+  app.post('/api/v2/crm/:provider/test', requireAdmin, wrap(async (req, res) => {
+    const { crm } = await getCtx(req.tenantId);
+    res.json(await crm.test(crmProvider(req)));
+  }));
+  app.post('/api/v2/crm/sync', wrap(async (req, res) => {
+    const { crm } = await getCtx(req.tenantId);
+    const b = req.body || {};
+    res.json(await crm.lookup({ name: b.name, profileUrl: b.profileUrl, company: b.company, headline: b.headline, email: b.email, domain: b.domain }));
+  }));
+
   // ---------- Version 2: context documents (admins only) ----------
   app.get('/api/v2/context', requireAdmin, wrap(async (req, res) => {
     const { prospects } = await getCtx(req.tenantId);

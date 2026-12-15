@@ -458,6 +458,26 @@
                 </select>
               </label>
             </div>
+            <div class="panel" id="crm-panel">
+              <h2>CRM</h2>
+              <p class="small muted">Connect your CRM to get a <strong>CRM Sync</strong> button on every contact. It checks whether the person and their company are in the CRM and shows the history there – notes, emails, calls, meetings, tasks and deals. playdesc only reads from the CRM, it never changes anything. Keys are stored encrypted and never shown again in full.</p>
+              <div class="ai-grid">
+                <div class="ai-box" data-crm-box="attio">
+                  <div class="ai-head"><strong>Attio</strong> <span id="crm-attio-status"></span></div>
+                  <div class="muted small" id="crm-attio-account"></div>
+                  <input type="password" id="crm-attio-key" placeholder="Attio API key" autocomplete="off">
+                  <p class="small muted crm-help">In Attio: <em>Workspace settings → Developers → New access token</em>. Give it <em>Read</em> access to records, object configuration, list entries, list configuration, notes and tasks.</p>
+                  <div class="row"><button type="button" class="primary small" data-crm-save="attio">Connect</button><button type="button" class="small" data-crm-test="attio">Test</button><button type="button" class="small danger" data-crm-remove="attio">Remove</button></div>
+                </div>
+                <div class="ai-box" data-crm-box="hubspot">
+                  <div class="ai-head"><strong>HubSpot</strong> <span id="crm-hubspot-status"></span></div>
+                  <div class="muted small" id="crm-hubspot-account"></div>
+                  <input type="password" id="crm-hubspot-key" placeholder="HubSpot private app access token (pat-…)" autocomplete="off">
+                  <p class="small muted crm-help">In HubSpot: <em>Settings → Integrations → Private apps</em> (called <em>Legacy apps</em> in some accounts) → create an app with the scopes <code>crm.objects.contacts.read</code>, <code>crm.objects.companies.read</code> and <code>crm.objects.deals.read</code> – add <code>sales-email-read</code> to see email content. Paste its access token.</p>
+                  <div class="row"><button type="button" class="primary small" data-crm-save="hubspot">Connect</button><button type="button" class="small" data-crm-test="hubspot">Test</button><button type="button" class="small danger" data-crm-remove="hubspot">Remove</button></div>
+                </div>
+              </div>
+            </div>
             <div class="panel" id="mcp-panel" hidden>
               <h2>Claude connector (MCP)</h2>
               <p class="small muted">Lets Claude (or another AI assistant that supports MCP) read your company's data in playdesc: the LinkedIn network, contacts, activity, the Today list, companies and the watch list. A connector only ever reaches your company's own data and LinkedIn accounts.</p>

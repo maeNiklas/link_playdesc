@@ -318,7 +318,7 @@ function renderTimeline(items, accounts) {
       <div class="tl-body">
         <div class="tl-head">${tlHeadline(it)}</div>
         ${tlBody(it)}
-        <div class="tl-meta"><span class="chip ${KIND_CLASS[it.kind] || 'neutral'}">${KIND_LABEL[it.kind] || it.kind}</span>${src}${open ? `<span class="small">${open}</span>` : ''}${watchBtn}</div>
+        <div class="tl-meta"><span class="chip ${KIND_CLASS[it.kind] || 'neutral'}">${KIND_LABEL[it.kind] || it.kind}</span>${src}${open ? `<span class="small">${open}</span>` : ''}${watchBtn}${it.actor_profile_url && /\/in\//.test(it.actor_profile_url) ? crmBtn({ name: it.actor_name, profileUrl: it.actor_profile_url, headline: it.actor_headline }, 'link small') : ''}</div>
       </div>
       <div class="tl-time" title="${it.approx ? 'Approximate time – LinkedIn only gives the number of days ago' : it.kind === 'new_contact' ? 'When the connection was detected' : ''}">${time}</div>
     </div>`;
@@ -705,6 +705,7 @@ function showV3() {
   try { later = sessionStorage.getItem('pd_li_later') === '1'; } catch { /* ignoreras */ }
   if (state.me.linkedin?.needsConnect && !later) return showConnect();
   const admin = state.me.role === 'admin';
+  loadCrmFlag();
   $('.v3-name').textContent = state.me.name;
   $('.v3-first').textContent = state.me.name.split(' ')[0];
   const [fn, ...rest] = state.me.name.split(' ');
@@ -1005,6 +1006,7 @@ async function openThread(id) {
       ${personPic(t.name, t.picture)}
       <div class="ib-who"><div class="pr-name">${tlLink(t.profile_url, esc(t.name || 'Unknown'))}</div><div class="pr-title">${esc(t.headline || '')}</div>
         <div class="muted small">Conversation with ${esc(t.account_name || '')}${t.outreach ? ' · started from playdesc' : ''}</div></div>
+      ${crmBtn({ name: t.name, profileUrl: t.profile_url, headline: t.headline })}
       <button type="button" class="small ghost" data-ib-archive="${t.id}" data-to="${t.archived ? 'false' : 'true'}">${t.archived ? 'Move back to inbox' : 'Mark as done'}</button>
     </div>
     ${d.error ? `<div class="notice">${esc(d.error)}</div>` : ''}
@@ -1115,7 +1117,7 @@ function renderCooldown() {
         <div class="muted small">${p.mode === 'message' ? 'Message' : 'Connection request'} from ${esc(p.account_name || '')} · ${fmtDate(p.at)}${p.touches > 1 ? ` · ${p.touches} messages sent since ${fmtDate(p.first_at)}` : ''}</div>
         ${p.text ? `<div class="cd-text">${esc(p.text)}</div>` : ''}
       </div>
-      <div class="cd-actions">${p.status === 'waiting' ? `<button type="button" class="small ghost" data-cd-release="${esc(p.key)}" data-name="${esc(p.name || '')}" title="They may show up in the lists again">Take out</button>`
+      <div class="cd-actions">${crmBtn({ name: p.name, profileUrl: p.profile_url })}${p.status === 'waiting' ? `<button type="button" class="small ghost" data-cd-release="${esc(p.key)}" data-name="${esc(p.name || '')}" title="They may show up in the lists again">Take out</button>`
         : p.status === 'replied' && p.thread_id ? `<button type="button" class="small" data-cd-thread="${p.thread_id}">Open in inbox</button>` : ''}</div>
     </article>`).join('')}</div>`;
   $$('[data-cd-release]').forEach((b) => b.addEventListener('click', async () => {
@@ -1144,7 +1146,7 @@ const V3_PAGES = {
   newcontacts: { section: 'page-newcontacts', load: () => openNewContacts() },
   context: { section: 'page-context', load: () => loadContext() },
   linkedin: { section: 'page-linkedin', load: () => loadLinkedinAccounts() },
-  settings: { section: 'page-settings', load: () => { loadSchedule(); loadAiSettings(); loadMcp(); } },
+  settings: { section: 'page-settings', load: () => { loadSchedule(); loadAiSettings(); loadCrmSettings(); loadMcp(); } },
   webhooks: { section: 'page-webhooks', load: () => loadWebhooks() },
   users: { section: 'page-users', load: () => loadUsers() },
 };
@@ -1345,6 +1347,7 @@ function v3Card(it, accounts) {
     <div class="v3-tools">
       <details class="v3-signals"><summary>${it.signals.length} ${it.signals.length === 1 ? 'signal' : 'signals'}</summary><ul>${signals}</ul></details>
       ${researchBlock(it)}
+      ${crmBtn({ name: it.name, profileUrl: it.profile_url, company: it.company, headline: it.headline })}
       ${dr || it.sent || flowActive(it) ? '' : `<div class="pr-actions">${senderSelect}<button class="small primary" data-v3-gen="${it.id}">${isConnected ? 'Write message' : 'Write connection request'}</button><button class="small ghost" data-v3-dismiss="${it.id}" title="Remove from the list for 30 days">Not now</button></div>`}
     </div>
     ${draft}${sent}
@@ -2067,7 +2070,7 @@ async function loadWatched() {
         <td class="muted small">${esc(w.added_by)}<div>${fmtDateTime(w.added_at)}</div></td>
         <td>${w.last_scan_at ? fmtDateTime(w.last_scan_at) : '<span class="chip neutral">Pending</span>'}${w.last_error ? `<div class="small error">${esc(w.last_error)}</div>` : ''}</td>
         <td>${w.activity_count}</td>
-        <td><div class="actions"><button data-unwatch="${w.id}" class="danger">Stop watching</button></div></td>
+        <td><div class="actions">${crmBtn({ name: w.name, profileUrl: w.profile_url, headline: w.headline }, '')}<button data-unwatch="${w.id}" class="danger">Stop watching</button></div></td>
       </tr>`;
     }).join('') || '<tr><td colspan="5" class="empty-row">No watched contacts yet.</td></tr>';
     $$('[data-unwatch]').forEach((b) => b.addEventListener('click', async () => {
@@ -2496,3 +2499,117 @@ async function finishCheckout(sessionId) {
   if (q.get('billing') === 'cancel') { history.replaceState(null, '', '/'); toast('Payment cancelled – nothing was charged.'); }
   showV3();
 })();
+
+// ---------------- CRM: Attio and HubSpot ----------------
+const crmState = { on: false, cfg: null };
+async function loadCrmFlag() {
+  try {
+    crmState.cfg = await api('/v2/crm');
+    const was = crmState.on;
+    crmState.on = Object.values(crmState.cfg).some((c) => c.connected);
+    if (was !== crmState.on) document.body.classList.toggle('crm-on', crmState.on);
+  } catch { crmState.on = false; }
+}
+/** The "CRM Sync" button for a contact – only when a CRM is connected. */
+function crmBtn(p, cls = 'small') {
+  if (!crmState.on || !p || (!p.name && !p.profileUrl)) return '';
+  return `<button type="button" class="${cls} crm-btn" data-crm="${esc(JSON.stringify(p))}" title="Check whether ${esc(p.name || 'the contact')} and their company are in your CRM, and what history there is">CRM Sync</button>`;
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-crm]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  let p = null;
+  try { p = JSON.parse(b.dataset.crm); } catch { return; }
+  crmDialog(p);
+});
+const CRM_KIND = { note: ['📝', 'Note'], email: ['✉️', 'Email'], call: ['📞', 'Call'], meeting: ['📅', 'Meeting'], task: ['☑️', 'Task'], list: ['📋', 'List'] };
+const CRM_MATCH = { email: 'matched on email', linkedin: 'matched on the LinkedIn profile', name: 'matched on name – check it is the right person', domain: 'matched on the website', person: "the person's company in the CRM" };
+function crmDate(s) { const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); }
+function crmRecord(rec, what, label, fallback) {
+  if (!rec) return `<div class="crm-rec missing"><div class="crm-rec-head"><span class="chip neutral">Not in ${esc(label)}</span> <span class="muted small">No ${what} ${fallback ? `“${esc(fallback)}”` : ''} found</span></div></div>`;
+  const facts = (rec.facts || []).map((f) => `<span class="crm-fact"><span class="muted">${esc(f.label)}${f.type ? ` (${esc(f.type)})` : ''}:</span> ${f.date ? esc(crmDate(f.value)) : esc(f.value)}</span>`).join('');
+  return `<div class="crm-rec">
+    <div class="crm-rec-head"><span class="chip ok">In ${esc(label)}</span> <strong>${esc(rec.name || '')}</strong>${rec.url ? ` <a href="${esc(rec.url)}" target="_blank" rel="noopener" class="small">Open in ${esc(label)} ↗</a>` : ''}</div>
+    <div class="muted small">${[rec.title, rec.email, rec.domain].filter(Boolean).map(esc).join(' · ')}${rec.matchedBy ? `${rec.title || rec.email || rec.domain ? ' · ' : ''}${esc(CRM_MATCH[rec.matchedBy] || rec.matchedBy)}` : ''}${rec.others ? ` · ${rec.others} more with the same ${rec.matchedBy === 'name' ? 'name' : 'match'}` : ''}${rec.createdAt ? ` · in the CRM since ${esc(crmDate(rec.createdAt))}` : ''}</div>
+    ${facts ? `<div class="crm-facts">${facts}</div>` : ''}
+  </div>`;
+}
+function crmResult(r, p) {
+  if (r.error) return `<section class="crm-sec"><h3>${esc(r.label)}</h3><div class="notice error">${esc(r.error)}</div></section>`;
+  const history = (r.history || []).map((h) => {
+    const [icon, kind] = CRM_KIND[h.kind] || ['•', h.kind];
+    return `<li><span class="crm-ico" aria-hidden="true">${icon}</span><div class="crm-h-main"><div class="crm-h-top"><strong>${esc(h.title || kind)}</strong><span class="muted small">${esc(crmDate(h.at))}</span></div>
+      <div class="muted small">${esc(kind)}${h.direction === 'in' ? ' · from them' : h.direction === 'out' ? ' · from you' : ''}${h.about === 'company' ? ' · on the company' : ''}</div>${h.text ? `<div class="crm-h-text">${esc(h.text)}</div>` : ''}</div></li>`;
+  }).join('');
+  const deals = (r.deals || []).map((d) => `<li><strong>${d.url ? `<a href="${esc(d.url)}" target="_blank" rel="noopener">${esc(d.name)}</a>` : esc(d.name)}</strong> <span class="muted small">${[d.stage, d.amount, d.closeDate ? `closes ${crmDate(d.closeDate)}` : ''].filter(Boolean).map(esc).join(' · ')}</span></li>`).join('');
+  const nothing = !r.person && !r.company;
+  return `<section class="crm-sec">
+    <h3>${esc(r.label)}${r.account ? ` <span class="muted small">· ${esc(r.account)}</span>` : ''}</h3>
+    ${crmRecord(r.person, 'person', r.label, p.name)}
+    ${crmRecord(r.company, 'company', r.label, r.company ? '' : (p.company || ''))}
+    ${deals ? `<div class="crm-sub">Deals</div><ul class="crm-deals">${deals}</ul>` : ''}
+    ${nothing ? '' : history ? `<div class="crm-sub">History <span class="muted small">– newest first</span></div><ul class="crm-history">${history}</ul>` : '<p class="muted small">No notes, emails, calls, meetings or tasks on them in the CRM.</p>'}
+  </section>`;
+}
+async function crmDialog(p) {
+  const d = $('#dialog');
+  const f = $('#dialog-form');
+  const who = esc(p.name || 'the contact');
+  f.innerHTML = `<h2>CRM Sync · ${who}</h2><div class="crm-body" id="crm-body"><div class="v3-research-wait"><span class="spinner"></span> Looking up ${who} in your CRM…</div></div>
+    <div class="row"><button value="cancel" class="primary">Close</button></div>`;
+  d.classList.add('crm-dialog');
+  d.onclose = () => d.classList.remove('crm-dialog');
+  d.returnValue = ''; d.showModal();
+  try {
+    const r = await api('/v2/crm/sync', { body: p });
+    const box = $('#crm-body');
+    if (!box) return;
+    box.innerHTML = r.results.map((x) => crmResult(x, r.person)).join('') + `<p class="muted small">Checked ${esc(new Date(r.checkedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}${r.person.company ? ` · company: ${esc(r.person.company)}` : ''}</p>`;
+  } catch (err) {
+    const box = $('#crm-body');
+    if (box) box.innerHTML = `<div class="notice error">${esc(err.message)}</div>`;
+  }
+}
+
+// Settings → CRM
+async function loadCrmSettings() {
+  try {
+    const c = await api('/v2/crm');
+    for (const p of ['attio', 'hubspot']) {
+      const x = c[p];
+      $(`#crm-${p}-status`).innerHTML = x.connected ? `<span class="chip ok">Connected${x.keyHint ? ` · ${esc(x.keyHint)}` : ''}</span>` : x.broken ? '<span class="chip warn">Re-enter the key</span>' : '<span class="chip neutral">Not connected</span>';
+      $(`#crm-${p}-account`).textContent = x.connected && x.account ? `${x.account.name ? `${p === 'attio' ? 'Workspace' : 'Account'}: ${x.account.name}` : ''}${x.connectedAt ? ` · connected ${crmDate(x.connectedAt)}${x.connectedBy ? ` by ${x.connectedBy}` : ''}` : ''}` : '';
+      $(`[data-crm-test="${p}"]`).hidden = !x.connected;
+      $(`[data-crm-remove="${p}"]`).hidden = !x.connected && !x.broken;
+      $(`[data-crm-save="${p}"]`).textContent = x.connected ? 'Replace key' : 'Connect';
+    }
+    crmState.cfg = c;
+    crmState.on = Object.values(c).some((x) => x.connected);
+  } catch (err) { toast(err.message, true); }
+}
+$$('[data-crm-save]').forEach((b) => b.addEventListener('click', async () => {
+  const p = b.dataset.crmSave;
+  const input = $(`#crm-${p}-key`);
+  const key = input.value.trim();
+  if (!key) { toast('Paste the API key first', true); input.focus(); return; }
+  b.disabled = true; const label = b.textContent; b.textContent = 'Checking…';
+  try {
+    await api(`/v2/crm/${p}`, { method: 'PUT', body: { key } });
+    input.value = '';
+    toast(`${p === 'attio' ? 'Attio' : 'HubSpot'} connected – CRM Sync now shows on your contacts`);
+  } catch (err) { toast(err.message, true); }
+  b.disabled = false; b.textContent = label;
+  loadCrmSettings();
+}));
+$$('[data-crm-test]').forEach((b) => b.addEventListener('click', async () => {
+  b.disabled = true; b.textContent = 'Testing…';
+  try { const r = await api(`/v2/crm/${b.dataset.crmTest}/test`, { body: {} }); toast(`Works${r.account && r.account.name ? ` – ${r.account.name}` : ''}`); } catch (err) { toast(err.message, true); }
+  b.disabled = false; b.textContent = 'Test';
+}));
+$$('[data-crm-remove]').forEach((b) => b.addEventListener('click', async () => {
+  const name = b.dataset.crmRemove === 'attio' ? 'Attio' : 'HubSpot';
+  if (!confirm(`Remove the connection to ${name}? The key is deleted from playdesc and CRM Sync stops using ${name}. Nothing changes in ${name}.`)) return;
+  try { await api(`/v2/crm/${b.dataset.crmRemove}`, { method: 'DELETE' }); toast(`${name} removed`); } catch (err) { toast(err.message, true); }
+  loadCrmSettings();
+}));
