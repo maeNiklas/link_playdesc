@@ -2582,7 +2582,6 @@ async function clayEnrichDialog(p) {
 }
 
 // Settings → Clay
-let clayRoutines = null;
 async function loadClaySettings() {
   try {
     const c = await api('/v2/clay');
@@ -2593,35 +2592,43 @@ async function loadClaySettings() {
     $('#clay-save').textContent = c.connected ? 'Replace key' : 'Connect';
     $('#clay-routines').hidden = !c.connected || state.me.role !== 'admin';
     setClayState(c);
-    if (c.connected && state.me.role === 'admin') await fillClayRoutines(c);
+    if (c.connected && state.me.role === 'admin') fillClayRoutines(c);
   } catch (err) { toast(err.message, true); }
 }
 function clayFillText(r) {
   if (!r) return '';
-  const used = (r.inputs || []).filter((i) => i.field).map((i) => `${i.name} ← ${CLAY_FIELD[i.field] || i.field}`);
-  return `${used.length ? `Fills: ${used.join(', ')}.` : 'None of its inputs match contact fields.'}${r.missing && r.missing.length ? ` <span class="error">Needs ${esc(r.missing.join(', '))}, which playdesc can't fill – pick another function or rename the input in Clay.</span>` : ''}`;
+  const used = (r.inputs || []).filter((i) => i.field).map((i) => `${esc(i.name)} ← ${CLAY_FIELD[i.field] || i.field}`);
+  return `${used.length ? `Fills: ${used.join(', ')}.` : 'None of its inputs match contact fields.'}${r.unfilled && r.unfilled.length ? ` Left empty: ${esc(r.unfilled.join(', '))} (no matching contact field).` : ''}${r.missing && r.missing.length ? ` <span class="error">Needs ${esc(r.missing.join(', '))}, which playdesc can't fill – use another routine or rename the input in Clay.</span>` : ''}`;
 }
 const CLAY_FIELD = { profileUrl: 'LinkedIn URL', name: 'full name', first: 'first name', last: 'last name', company: 'company name', domain: 'company domain', title: 'job title', email: 'email', headline: 'LinkedIn headline' };
-async function fillClayRoutines(c) {
-  const selEnrich = $('#clay-enrich-routine');
-  const selSend = $('#clay-send-routine');
-  if (!clayRoutines) {
-    selEnrich.innerHTML = selSend.innerHTML = '<option>Loading your Clay functions…</option>';
-    try { clayRoutines = (await api('/v2/clay/routines')).routines; } catch (err) { selEnrich.innerHTML = selSend.innerHTML = '<option value="">Could not load functions</option>'; toast(err.message, true); return; }
+function fillClayRoutines(c) {
+  for (const kind of ['enrich', 'send']) {
+    const r = c[kind];
+    $(`#clay-${kind}-id`).value = r ? r.id : '';
+    $(`#clay-${kind}-inputs`).value = r && r.manual ? r.inputs.map((i) => i.name).join(', ') : '';
+    $(`#clay-${kind}-current`).textContent = r ? `· ${r.name !== r.id ? `“${r.name}”` : 'in use'}` : '· not set';
+    $(`[data-clay-routine-clear="${kind}"]`).hidden = !r;
+    $(`#clay-${kind}-fill`).innerHTML = r ? clayFillText(r)
+      : kind === 'enrich' ? 'A routine that finds data about a person, e.g. a work email finder.' : 'A routine that takes in a lead, e.g. one that adds it to a table.';
   }
-  const opts = (cur) => `<option value="">${clayRoutines.length ? '– Not used –' : 'No runnable functions in this workspace'}</option>${clayRoutines.map((r) => `<option value="${esc(r.id)}"${cur === r.id ? ' selected' : ''}>${esc(r.name)}${r.source === 'managed' ? ' (Clay)' : ''}${r.type === 'workflow' ? ' · workflow' : ''}</option>`).join('')}`;
-  selEnrich.innerHTML = opts(c.enrich && c.enrich.id);
-  selSend.innerHTML = opts(c.send && c.send.id);
-  $('#clay-enrich-fill').innerHTML = c.enrich ? clayFillText(c.enrich) : 'Pick a function that finds data about a person, e.g. a work email finder.';
-  $('#clay-send-fill').innerHTML = c.send ? clayFillText(c.send) : 'Pick a function or workflow that takes in a lead, e.g. one that adds it to a table.';
 }
-['enrich', 'send'].forEach((kind) => $(`#clay-${kind}-routine`).addEventListener('change', async (e) => {
-  try {
-    const c = await api(`/v2/clay/routine/${kind}`, { method: 'PUT', body: { id: e.target.value } });
-    toast(e.target.value ? `${kind === 'enrich' ? 'Clay Enrich' : 'Send to Clay'} now uses “${c[kind].name}”` : `${kind === 'enrich' ? 'Clay Enrich' : 'Send to Clay'} turned off`);
-    await fillClayRoutines(c);
-    setClayState(c);
-  } catch (err) { toast(err.message, true); }
+const CLAY_KIND = { enrich: 'Clay Enrich', send: 'Send to Clay' };
+async function saveClayRoutine(kind, id, inputs) {
+  const c = await api(`/v2/clay/routine/${kind}`, { method: 'PUT', body: { id, inputs } });
+  toast(id ? `${CLAY_KIND[kind]} now calls ${c[kind].name !== c[kind].id ? `“${c[kind].name}”` : c[kind].id}` : `${CLAY_KIND[kind]} turned off`);
+  fillClayRoutines(c);
+  setClayState(c);
+}
+$$('[data-clay-routine-save]').forEach((b) => b.addEventListener('click', async () => {
+  const kind = b.dataset.clayRoutineSave;
+  const id = $(`#clay-${kind}-id`).value.trim();
+  if (!id) { toast('Enter the routine id first', true); $(`#clay-${kind}-id`).focus(); return; }
+  b.disabled = true; b.textContent = 'Checking…';
+  try { await saveClayRoutine(kind, id, $(`#clay-${kind}-inputs`).value.trim()); } catch (err) { toast(err.message, true); }
+  b.disabled = false; b.textContent = 'Save';
+}));
+$$('[data-clay-routine-clear]').forEach((b) => b.addEventListener('click', async () => {
+  try { await saveClayRoutine(b.dataset.clayRoutineClear, '', ''); } catch (err) { toast(err.message, true); }
 }));
 $('#clay-save').addEventListener('click', async () => {
   const b = $('#clay-save');
@@ -2631,8 +2638,8 @@ $('#clay-save').addEventListener('click', async () => {
   b.disabled = true; const label = b.textContent; b.textContent = 'Checking…';
   try {
     await api('/v2/clay', { method: 'PUT', body: { key } });
-    input.value = ''; clayRoutines = null;
-    toast('Clay connected – now pick which Clay functions to use');
+    input.value = '';
+    toast('Clay connected – now enter which Clay routines to call');
   } catch (err) { toast(err.message, true); }
   b.disabled = false; b.textContent = label;
   loadClaySettings();
@@ -2645,7 +2652,7 @@ $('#clay-test').addEventListener('click', async () => {
 });
 $('#clay-remove').addEventListener('click', async () => {
   if (!confirm('Remove the connection to Clay? The key is deleted from playdesc and the Clay buttons disappear. Nothing changes in Clay.')) return;
-  try { await api('/v2/clay', { method: 'DELETE' }); toast('Clay removed'); clayRoutines = null; } catch (err) { toast(err.message, true); }
+  try { await api('/v2/clay', { method: 'DELETE' }); toast('Clay removed'); } catch (err) { toast(err.message, true); }
   loadClaySettings();
 });
 /** The "CRM Sync", "Clay Enrich" and "Send to Clay" buttons for a contact – each only when that is set up. */

@@ -662,7 +662,8 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
   }));
   app.put('/api/v2/clay/routine/:kind', requireAdmin, wrap(async (req, res) => {
     const { clay } = await getCtx(req.tenantId);
-    res.json(await clay.setRoutine(req.params.kind, String((req.body || {}).id || '')));
+    const b = req.body || {};
+    res.json(await clay.setRoutine(req.params.kind, String(b.id || ''), { inputs: b.inputs, name: b.name }));
   }));
   app.post('/api/v2/clay/enrich', wrap(async (req, res) => {
     const { clay } = await getCtx(req.tenantId);

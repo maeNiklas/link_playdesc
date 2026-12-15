@@ -488,10 +488,25 @@
                 <p class="small muted crm-help">In Clay: <em>Settings → API and CLI → API keys</em> → create a key with the Public API scope and paste it here.</p>
                 <div class="row"><button type="button" class="primary small" id="clay-save">Connect</button><button type="button" class="small" id="clay-test">Test</button><button type="button" class="small danger" id="clay-remove">Remove</button></div>
                 <div id="clay-routines" hidden>
-                  <label class="clay-pick"><span><strong>Clay Enrich</strong> uses</span><select id="clay-enrich-routine"></select></label>
-                  <p class="small muted clay-fill" id="clay-enrich-fill"></p>
-                  <label class="clay-pick"><span><strong>Send to Clay</strong> uses</span><select id="clay-send-routine"></select></label>
-                  <p class="small muted clay-fill" id="clay-send-fill"></p>
+                  <p class="small muted">Enter the id of the Clay routine to call – <code>function:t_…</code> or <code>workflow:wf_…</code> (in Clay, or with <code>clay routines list</code>). If Clay can't tell playdesc the routine's inputs, also write the input names, separated by commas.</p>
+                  <div class="clay-routine" data-clay-kind="enrich">
+                    <div class="clay-routine-head"><strong>Clay Enrich</strong> <span class="muted small" id="clay-enrich-current"></span></div>
+                    <div class="clay-routine-fields">
+                      <input type="text" id="clay-enrich-id" placeholder="Routine id, e.g. function:t_abc123" autocomplete="off" spellcheck="false">
+                      <input type="text" id="clay-enrich-inputs" placeholder="Input names (optional), e.g. full_name, company_domain" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="row"><button type="button" class="primary small" data-clay-routine-save="enrich">Save</button><button type="button" class="small" data-clay-routine-clear="enrich">Turn off</button></div>
+                    <p class="small muted clay-fill" id="clay-enrich-fill"></p>
+                  </div>
+                  <div class="clay-routine" data-clay-kind="send">
+                    <div class="clay-routine-head"><strong>Send to Clay</strong> <span class="muted small" id="clay-send-current"></span></div>
+                    <div class="clay-routine-fields">
+                      <input type="text" id="clay-send-id" placeholder="Routine id, e.g. workflow:wf_abc123" autocomplete="off" spellcheck="false">
+                      <input type="text" id="clay-send-inputs" placeholder="Input names (optional), e.g. linkedin_url, name" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="row"><button type="button" class="primary small" data-clay-routine-save="send">Save</button><button type="button" class="small" data-clay-routine-clear="send">Turn off</button></div>
+                    <p class="small muted clay-fill" id="clay-send-fill"></p>
+                  </div>
                 </div>
               </div>
             </div>

@@ -61,8 +61,10 @@ test('Clay: connect (verified, encrypted), pick functions, enrich, send, search'
   const list = await clay.routines();
   assert.deepEqual(list.map((r) => r.id), ['function:t_push', 'function:t_email']); // sorted by name, not-runnable left out
   await assert.rejects(clay.enrich(erik), /Pick which Clay function/);
-  await assert.rejects(clay.setRoutine('enrich', 'function:nope'), /no longer available/);
-  const c2 = await clay.setRoutine('enrich', 'function:t_email');
+  await assert.rejects(clay.setRoutine('enrich', 'function:nope'), /Couldn't read the inputs of “function:nope”/);
+  await assert.rejects(clay.setRoutine('enrich', 'not an id!'), /doesn't look like a Clay routine id/);
+  await assert.rejects(clay.setRoutine('enrich', 'function:t_x', { inputs: 'full_name, {bad}' }), /Input names may only/);
+  const c2 = await clay.setRoutine('enrich', 't_email'); // a bare id gets its "function:" prefix
   assert.equal(c2.enrich.name, 'Find work email');
   assert.deepEqual(c2.enrich.missing, []);
 
@@ -102,6 +104,18 @@ test('Clay: connect (verified, encrypted), pick functions, enrich, send, search'
   assert.deepEqual(s.quota, { remaining: 997, limit: 1000 });
   await assert.rejects(clay.searchPeople('select from companies'), (e) => e.upstream === 422);
 
+  // A routine Clay doesn't list: the admin writes its inputs
+  const m = await clay.setRoutine('send', 'wf_custom1', { inputs: 'linkedin_url, first_name, favourite_colour' });
+  assert.deepEqual(m.send, { id: 'workflow:wf_custom1', name: 'workflow:wf_custom1', manual: true,
+    inputs: [{ name: 'linkedin_url', required: false, label: '', field: 'profileUrl' }, { name: 'first_name', required: false, label: '', field: 'first' }, { name: 'favourite_colour', required: false, label: '', field: null }],
+    missing: [], unfilled: ['favourite_colour'] });
+  await clay.send(erik);
+  const wf = calls.filter((c) => /wf_custom1\/run$/.test(c.url)).pop();
+  assert.ok(wf.url.endsWith('/routines/workflow%3Awf_custom1/run'));
+  assert.deepEqual(wf.body.items[0].inputs, { linkedin_url: erik.profileUrl, first_name: 'Erik' });
+  // Written inputs for a listed routine replace its listed ones
+  assert.deepEqual((await clay.setRoutine('send', 'function:t_push', { inputs: 'name' })).send.inputs.map((i) => i.name), ['name']);
+
   // Clearing a function, and a new key for the same workspace keeps the choices
   await clay.setRoutine('send', '');
   assert.equal((await clay.publicConfig()).send, null);
@@ -130,6 +144,7 @@ test('the app: Clay settings for admins, Enrich/Send for everyone, Find new peop
     assert.equal((await call('/api/v2/clay', { cookie, method: 'PUT', body: { key: 'clay-key-1234567890' } })).status, 200);
     assert.equal((await call('/api/v2/clay/routines', { cookie })).body.routines.length, 2);
     assert.equal((await call('/api/v2/clay/routine/enrich', { cookie, method: 'PUT', body: { id: 'function:t_email' } })).body.enrich.name, 'Find work email');
+    assert.equal((await call('/api/v2/clay/routine/send', { cookie, method: 'PUT', body: { id: 'workflow:wf_x', inputs: 'linkedin_url' } })).body.send.id, 'workflow:wf_x');
     assert.equal((await call('/api/v2/clay/routine/other', { cookie, method: 'PUT', body: { id: 'function:t_email' } })).status, 400);
 
     // Find new people in Clay: AI query → Clay search → the usual AI-picked list; people without LinkedIn are left out

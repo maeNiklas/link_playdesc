@@ -197,6 +197,16 @@ function mockFetch() {
 
 // ---------------------------------------------------------------- Service
 
+/** A routine id as Clay wants it: "function:t_…" or "workflow:wf_…" (a bare t_… or wf_… gets its prefix). */
+function routineId(raw) {
+  let id = String(raw || '').trim();
+  if (!id) return '';
+  if (/^t_[\w-]+$/.test(id)) id = `function:${id}`;
+  else if (/^wf_[\w-]+$/.test(id)) id = `workflow:${id}`;
+  if (!/^[\w-]+:[\w.-]{2,120}$/.test(id)) throw httpError(400, 'That doesn\'t look like a Clay routine id – it looks like function:t_abc123 or workflow:wf_abc123.');
+  return id;
+}
+
 function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = console.log }) {
   const box = createSecretBox(`${secret}:clay`);
   const doFetch = mock ? mockFetch() : fetchImpl;
@@ -216,7 +226,8 @@ function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = 
     return { c, http: makeHttp(key, doFetch) };
   }
   const mask = (k) => (k ? `${k.slice(0, 4)}…${k.slice(-4)}` : '');
-  const routineInfo = (r) => (r ? { id: r.id, name: r.name, inputs: r.inputs, missing: r.inputs.filter((i) => i.required && !i.field).map((i) => i.label || i.name) } : null);
+  const routineInfo = (r) => (r ? { id: r.id, name: r.name, manual: !!r.manual, inputs: r.inputs, missing: r.inputs.filter((i) => i.required && !i.field).map((i) => i.label || i.name),
+    unfilled: r.inputs.filter((i) => !i.required && !i.field).map((i) => i.name) } : null);
 
   async function publicConfig() {
     const c = await load();
@@ -270,14 +281,31 @@ function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = 
     return out.sort((a, b) => a.name.localeCompare(b.name));
   }
   /** Picks the function used for "Clay Enrich" (kind "enrich") or "Send to Clay" (kind "send"); an empty id clears it. */
-  async function setRoutine(kind, id) {
+  /**
+   * Sets the routine used for "Clay Enrich" (kind "enrich") or "Send to Clay" (kind "send") by its id; an empty id clears it.
+   * The inputs come from Clay's routine list when the key can list it, otherwise from the input names the admin writes.
+   */
+  async function setRoutine(kind, rawId, { inputs: inputNames = '', name = '' } = {}) {
     if (!['enrich', 'send'].includes(kind)) throw httpError(400, 'Unknown Clay function type.');
     const { c } = await connection();
+    const id = routineId(rawId);
     if (!id) c[kind] = null;
     else {
-      const r = (await routines()).find((x) => x.id === id);
-      if (!r) throw httpError(400, 'That Clay function is no longer available to this API key.');
-      c[kind] = { id: r.id, name: r.name, inputs: r.inputs };
+      const names = [...new Set(String(inputNames || '').split(/[,\n;]+/).map((s) => clean(s, 80)).filter(Boolean))].slice(0, 30);
+      if (names.some((n) => !/^[\w .:-]+$/.test(n))) throw httpError(400, 'Input names may only contain letters, digits, spaces, _ - . and :');
+      let listed = null;
+      let listError = null;
+      try { listed = (await routines()).find((x) => x.id === id) || null; } catch (err) { listError = err; }
+      if (listed && !names.length) c[kind] = { id, name: listed.name, inputs: listed.inputs };
+      else if (names.length) {
+        // The admin's input names win; anything Clay's list says about them (required, label) is kept.
+        const known = new Map(((listed && listed.inputs) || []).map((i) => [i.name, i]));
+        const inputs = names.map((n) => { const k = known.get(n); return k || { name: n, required: false, label: '', field: mapInputs({ [n]: {} })[0].field }; });
+        c[kind] = { id, name: clean(name, 160) || (listed && listed.name) || id, inputs, manual: true };
+      } else {
+        if (listError && ![400, 404].includes(listError.status)) throw listError;
+        throw httpError(400, `Couldn't read the inputs of “${id}” from Clay. Write its input names too, e.g. full_name, company_domain.`);
+      }
     }
     await putSetting(SETTING_KEY, c);
     return publicConfig();
@@ -387,4 +415,4 @@ function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = 
   return { publicConfig, connect, disconnect, test, routines, setRoutine, enrich, enrichResult, savedEnrichment, send, reference, searchPeople, connected };
 }
 
-module.exports = { createClayService, mockFetch, mapInputs, buildInputs, readableResult, keyFacts };
+module.exports = { createClayService, mockFetch, mapInputs, buildInputs, readableResult, keyFacts, routineId };
