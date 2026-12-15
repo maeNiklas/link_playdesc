@@ -2575,7 +2575,7 @@ async function crmLoad(p) {
     if (!box) return;
     box.innerHTML = r.results.map((x) => crmResult(x, r.person)).join('') + `<p class="muted small">Checked ${esc(new Date(r.checkedAt).toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }))}${r.person.company ? ` · company: ${esc(r.person.company)}` : ''}</p>`;
     box.querySelectorAll('[data-crm-create]').forEach((b) => b.addEventListener('click', async () => {
-      const label = b.dataset.crmCreate === 'attio' ? 'Attio' : 'the CRM';
+      const label = b.dataset.crmCreate === 'attio' ? 'Attio' : b.dataset.crmCreate === 'hubspot' ? 'HubSpot' : 'the CRM';
       b.disabled = true; b.textContent = 'Creating…';
       try {
         const c = await api(`/v2/crm/${b.dataset.crmCreate}/create`, { body: { ...p, ...r.person } });

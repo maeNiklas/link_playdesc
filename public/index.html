@@ -460,7 +460,7 @@
             </div>
             <div class="panel" id="crm-panel">
               <h2>CRM</h2>
-              <p class="small muted">Connect your CRM to get a <strong>CRM Sync</strong> button on every contact. It checks whether the person and their company are in the CRM and shows the history there – notes, emails, calls, meetings, tasks and deals. playdesc only reads from the CRM – the one exception is <strong>Create</strong> in Attio, which adds a person who isn't there yet when you click it. Keys are stored encrypted and never shown again in full.</p>
+              <p class="small muted">Connect your CRM to get a <strong>CRM Sync</strong> button on every contact. It checks whether the person and their company are in the CRM and shows the history there – notes, emails, calls, meetings, tasks and deals. playdesc only reads from the CRM – the one exception is <strong>Create</strong>, which adds a person who isn't there yet (and their company) when you click it. Keys are stored encrypted and never shown again in full.</p>
               <div class="ai-grid">
                 <div class="ai-box" data-crm-box="attio">
                   <div class="ai-head"><strong>Attio</strong> <span id="crm-attio-status"></span></div>
@@ -473,7 +473,7 @@
                   <div class="ai-head"><strong>HubSpot</strong> <span id="crm-hubspot-status"></span></div>
                   <div class="muted small" id="crm-hubspot-account"></div>
                   <input type="password" id="crm-hubspot-key" placeholder="HubSpot private app access token (pat-…)" autocomplete="off">
-                  <p class="small muted crm-help">In HubSpot: <em>Settings → Integrations → Private apps</em> (called <em>Legacy apps</em> in some accounts) → create an app with the scopes <code>crm.objects.contacts.read</code>, <code>crm.objects.companies.read</code> and <code>crm.objects.deals.read</code> – add <code>sales-email-read</code> to see email content. Paste its access token.</p>
+                  <p class="small muted crm-help">In HubSpot: <em>Settings → Integrations → Private apps</em> (called <em>Legacy apps</em> in some accounts) → create an app with the scopes <code>crm.objects.contacts.read</code>, <code>crm.objects.companies.read</code> and <code>crm.objects.deals.read</code> – add <code>sales-email-read</code> to see email content, and <code>crm.objects.contacts.write</code> + <code>crm.objects.companies.write</code> so <strong>Create</strong> can add people and companies. Paste its access token.</p>
                   <div class="row"><button type="button" class="primary small" data-crm-save="hubspot">Connect</button><button type="button" class="small" data-crm-test="hubspot">Test</button><button type="button" class="small danger" data-crm-remove="hubspot">Remove</button></div>
                 </div>
               </div>

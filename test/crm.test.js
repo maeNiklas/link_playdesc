@@ -191,7 +191,7 @@ test('Attio Create: makes the person and their company, links them, and never ma
   assert.equal(anna2.company.created, false);
   assert.equal(anna2.company.id, 'c1');
 
-  await assert.rejects(crm.create('hubspot', erik), /only available for Attio/);
+  await assert.rejects(crm.create('hubspot', erik), /HubSpot isn't connected/);
   await assert.rejects(crm.create('attio', { profileUrl: erik.profileUrl }), /needs a name/);
 });
 
@@ -208,4 +208,47 @@ test('Attio Create: a read-only key gets a clear message, a missing attribute is
   const r = await crm.create('attio', { name: 'Bad-attr Person', headline: 'Founder' });
   assert.equal(r.existed, false);
   assert.equal(r.company, null);
+});
+
+test('HubSpot Create: makes the contact and company, associates them, and never makes a duplicate', async () => {
+  const db = await memDb();
+  const { calls, fetchImpl } = recorder();
+  const crm = createCrmService({ db, secret: 's', fetchImpl, log: () => {} });
+  await crm.connect('hubspot', 'pat-eu1-1234567890abcdef');
+  const erik = { name: 'Erik van Lund', profileUrl: 'https://www.linkedin.com/in/erik-lund/', headline: 'CEO at Greenline' };
+  const before = await crm.lookup(erik);
+  assert.equal(before.results[0].person, null);
+  assert.equal(before.results[0].canCreate, true);
+
+  const made = await crm.create('hubspot', erik, { by: 'Lisa' });
+  assert.equal(made.existed, false);
+  assert.equal(made.company.created, true);
+  assert.equal(made.company.linked, true);
+  assert.match(made.person.url, /app-eu1\.hubspot\.com\/contacts\/1234567\/record\/0-1\/9\d\d/);
+  const writes = calls.filter((c) => c.method === 'POST' && /\/objects\/(contacts|companies)$/.test(c.url));
+  assert.deepEqual(writes.map((c) => c.url.split('/').pop()), ['companies', 'contacts']);
+  assert.deepEqual(writes[0].body, { properties: { name: 'Greenline' } });
+  assert.deepEqual(writes[1].body.properties, { firstname: 'Erik', lastname: 'van Lund', jobtitle: 'CEO', company: 'Greenline', hs_linkedin_url: 'https://www.linkedin.com/in/erik-lund/' });
+  assert.ok(calls.some((c) => c.method === 'PUT' && c.url.endsWith(`/crm/v4/objects/contacts/${made.person.id}/associations/default/companies/${made.company.id}`)));
+
+  const after = await crm.lookup(erik);
+  assert.equal(after.results[0].person.name, 'Erik van Lund');
+  assert.equal(after.results[0].company.name, 'Greenline');
+  const again = await crm.create('hubspot', erik);
+  assert.equal(again.existed, true);
+
+  // Existing company: linked, not made again. A portal without hs_linkedin_url still gets the contact.
+  const sara = await crm.create('hubspot', { name: 'Bad-prop Nord', company: 'Nordbyte AB', profileUrl: 'https://www.linkedin.com/in/sara-nord' });
+  assert.equal(sara.existed, false);
+  assert.equal(sara.company.created, false);
+  assert.equal(sara.company.id, '201');
+});
+
+test('HubSpot Create: a read-only token gets a clear message', async () => {
+  const db = await memDb();
+  const inner = mockFetch();
+  const fetchImpl = async (url, opts) => (opts.method === 'POST' && /\/objects\/(contacts|companies)$/.test(url) ? { ok: false, status: 403, statusText: '', text: async () => '{"message":"This app hasn\'t been granted all required scopes"}' } : inner(url, opts));
+  const crm = createCrmService({ db, secret: 's', fetchImpl, log: () => {} });
+  await crm.connect('hubspot', 'pat-eu1-1234567890abcdef');
+  await assert.rejects(crm.create('hubspot', { name: 'Per Holm', headline: 'CTO at Holm AB' }), (e) => e.status === 400 && /crm\.objects\.contacts\.write/.test(e.message));
 });

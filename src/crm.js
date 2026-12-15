@@ -320,7 +320,9 @@ function createHubspot(http) {
     }
     const n = splitName(name);
     if (n.first && n.last) {
-      const r = await trySearch('contacts', [{ filters: [{ propertyName: 'firstname', operator: 'EQ', value: n.first }, { propertyName: 'lastname', operator: 'EQ', value: n.last }] }], HS_CONTACT_PROPS, 10);
+      // "Erik van Lund": the last name may be stored as "van Lund" or "Lund".
+      const lasts = [...new Set([n.full.split(' ').slice(1).join(' '), n.last])];
+      const r = await trySearch('contacts', lasts.map((value) => ({ filters: [{ propertyName: 'firstname', operator: 'EQ', value: n.first }, { propertyName: 'lastname', operator: 'EQ', value }] })), HS_CONTACT_PROPS, 10);
       if (r.length) {
         const pick = (company && r.find((c) => companyMatches(c.properties.company, company))) || r[0];
         return { record: pick, matchedBy: 'name', others: r.length - 1 };
@@ -410,13 +412,57 @@ function createHubspot(http) {
     }
     return out;
   }
+  /** Creates the contact (and their company if it isn't there yet) and associates them. Returns what already existed instead of making a duplicate. */
+  async function create(person) {
+    const a = await account();
+    const accountName = a.companyName || (a.portalId ? `Portal ${a.portalId}` : '');
+    const existing = await findContact(person);
+    if (existing) {
+      const p = existing.record.properties || {};
+      return { account: accountName, existed: true, person: { id: existing.record.id, name: [p.firstname, p.lastname].filter(Boolean).join(' ') || person.name, url: await recordUrl('0-1', existing.record.id) } };
+    }
+    let company = null;
+    if (person.company || person.domain) {
+      const c = await findCompany({ company: person.company, domain: person.domain });
+      if (c) company = { id: String(c.record.id), name: (c.record.properties || {}).name || person.company, created: false };
+      else if (person.company) {
+        const properties = { name: person.company };
+        if (person.domain) properties.domain = person.domain;
+        const r = await http('POST', '/crm/v3/objects/companies', { properties });
+        company = { id: String(r.id), name: person.company, created: true };
+      }
+      if (company) company.url = await recordUrl('0-2', company.id);
+    }
+    const n = splitName(person.name);
+    const properties = { firstname: n.first, lastname: n.full.split(' ').slice(1).join(' ') };
+    const optional = {};
+    if (person.email) properties.email = person.email;
+    if (person.title) properties.jobtitle = person.title;
+    if (company) properties.company = company.name;
+    if (person.profileUrl) optional.hs_linkedin_url = person.profileUrl;
+    let r;
+    try {
+      r = await http('POST', '/crm/v3/objects/contacts', { properties: { ...properties, ...optional } });
+    } catch (err) {
+      // A portal without the LinkedIn URL property: create the contact without it.
+      if (fatal(err) || !Object.keys(optional).length) throw err;
+      r = await http('POST', '/crm/v3/objects/contacts', { properties });
+    }
+    const id = String(r.id);
+    let linked = false;
+    if (company) {
+      linked = await http('PUT', `/crm/v4/objects/contacts/${id}/associations/default/companies/${company.id}`).then(() => true, () => false);
+      company.linked = linked;
+    }
+    return { account: accountName, existed: false, person: { id, name: n.full, url: await recordUrl('0-1', id) }, company };
+  }
   async function verify() {
     const a = await http('GET', '/account-info/v3/details');
     // Reading contacts is what CRM Sync needs – check it now so a key without that access fails here, not later.
     await http('GET', '/crm/v3/objects/contacts?limit=1');
     return { name: a.companyName || (a.portalId ? `Portal ${a.portalId}` : ''), portalId: a.portalId || null, uiDomain: a.uiDomain || null };
   }
-  return { lookup, verify };
+  return { lookup, verify, create };
 }
 
 // ---------------------------------------------------------------- Test mode
@@ -425,6 +471,8 @@ function createHubspot(http) {
 function mockFetch() {
   const now = Date.now();
   const created = []; // records "created" in the fake Attio, so a later lookup finds them
+  const hsCreated = []; // …and in the fake HubSpot
+  const hsLinks = [];
   const ago = (d) => new Date(now - d * 86400000).toISOString();
   const json = (data, status = 200) => ({ ok: status < 400, status, statusText: '', text: async () => JSON.stringify(data) });
   return async (url, opts = {}) => {
@@ -469,6 +517,28 @@ function mockFetch() {
     }
     if (u.hostname === 'api.hubapi.com') {
       const p = u.pathname;
+      const made = (type) => hsCreated.filter((r) => r.type === type);
+      if (opts.method === 'POST' && /^\/crm\/v3\/objects\/(contacts|companies)$/.test(p)) {
+        const type = p.split('/')[4];
+        if (/bad-prop/.test(text) && body.properties.hs_linkedin_url) return json({ message: 'Property "hs_linkedin_url" does not exist' }, 400);
+        const rec = { type, id: String(900 + hsCreated.length), createdAt: new Date(now).toISOString(), properties: body.properties };
+        hsCreated.push(rec);
+        return json({ id: rec.id, createdAt: rec.createdAt, properties: rec.properties }, 201);
+      }
+      const put = opts.method === 'PUT' && p.match(/^\/crm\/v4\/objects\/contacts\/(\w+)\/associations\/default\/companies\/(\w+)$/);
+      if (put) { hsLinks.push([put[1], put[2]]); return json({ status: 'COMPLETE' }); }
+      if (/^\/crm\/v3\/objects\/(contacts|companies)\/search$/.test(p) && !isAnna) {
+        const type = p.split('/')[4];
+        const hits = made(type).filter((r) => (type === 'contacts'
+          ? text.includes(`"${String(r.properties.firstname).toLowerCase()}"`) && text.includes(`"${String(r.properties.lastname).toLowerCase()}"`)
+          : text.includes(`"${String(r.properties.name).toLowerCase()}"`)));
+        if (hits.length) return json({ results: hits.map((r) => ({ id: r.id, createdAt: r.createdAt, properties: { ...r.properties, createdate: r.createdAt } })) });
+      }
+      const ownAssoc = p.match(/^\/crm\/v4\/objects\/contacts\/(\w+)\/associations\/companies$/);
+      if (ownAssoc && made('contacts').some((r) => r.id === ownAssoc[1])) return json({ results: hsLinks.filter((l) => l[0] === ownAssoc[1]).map((l) => ({ toObjectId: l[1] })) });
+      if (p === '/crm/v3/objects/companies/batch/read' && body.inputs.some((i) => made('companies').some((r) => r.id === i.id))) {
+        return json({ results: made('companies').filter((r) => body.inputs.some((i) => i.id === r.id)).map((r) => ({ id: r.id, createdAt: r.createdAt, properties: { ...r.properties, createdate: r.createdAt } })) });
+      }
       if (p === '/account-info/v3/details') return json({ portalId: 1234567, uiDomain: 'app-eu1.hubspot.com', companyName: 'Test portal' });
       if (p === '/crm/v3/objects/contacts' && opts.method === 'GET') return json({ results: [] });
       if (p === '/crm/v3/objects/contacts/search') return json({ results: isAnna ? [{ id: '101', createdAt: ago(300), properties: { firstname: 'Anna', lastname: 'Svensson', email: 'anna@nordbyte.example', jobtitle: 'Head of Sales', lifecyclestage: 'opportunity', notes_last_contacted: ago(9), num_contacted_notes: '4', createdate: ago(300) } }] : [] });
@@ -557,20 +627,25 @@ function createCrmService({ db, secret, fetchImpl = fetch, mock = false, log = c
     return { ok: true, account: await client(provider, key).verify() };
   }
 
-  /** Creates the contact in a CRM (Attio for now). */
+  /** Creates the contact in a CRM. */
   async function create(provider, person, { by = '' } = {}) {
-    if (provider !== 'attio') throw httpError(400, 'Creating contacts is only available for Attio so far.');
+    if (!PROVIDERS[provider]) throw httpError(400, 'Pick Attio or HubSpot.');
+    const label = PROVIDERS[provider].label;
     const p = normalize(person);
-    if (!splitName(p.name).first) throw httpError(400, 'The contact needs a name to be created in Attio.');
+    if (!splitName(p.name).first) throw httpError(400, `The contact needs a name to be created in ${label}.`);
     const c = await load();
     const key = c[provider] && box.open(c[provider].key);
-    if (!key) throw httpError(400, 'Attio isn\'t connected.');
+    if (!key) throw httpError(400, `${label} isn't connected.`);
     try {
       const r = await client(provider, key).create(p);
-      log(`CRM create in Attio: ${p.name}${r.existed ? ' (already there)' : ''}${r.company && r.company.created ? ` + company ${r.company.name}` : ''} by ${by || '?'}`);
-      return { provider, label: PROVIDERS[provider].label, ...r };
+      log(`CRM create in ${label}: ${p.name}${r.existed ? ' (already there)' : ''}${r.company && r.company.created ? ` + company ${r.company.name}` : ''} by ${by || '?'}`);
+      return { provider, label, ...r };
     } catch (err) {
-      if (err.upstream === 403) throw httpError(400, 'Attio said the key may only read. Give the access token Read-write access to records in Attio (Workspace settings → Developers), then try again.');
+      if (err.upstream === 403) {
+        throw httpError(400, provider === 'attio'
+          ? 'Attio said the key may only read. Give the access token Read-write access to records in Attio (Workspace settings → Developers), then try again.'
+          : 'HubSpot said the token may only read. Add the scopes crm.objects.contacts.write and crm.objects.companies.write to the private app in HubSpot, then try again.');
+      }
       throw err;
     }
   }
@@ -588,7 +663,7 @@ function createCrmService({ db, secret, fetchImpl = fetch, mock = false, log = c
         const r = await client(provider, box.open(c[provider].key)).lookup(p);
         r.history = r.history.filter((h) => h.at).sort(byNewest).slice(0, HISTORY_MAX);
         r.deals.sort(byNewest);
-        return { ...base, canCreate: provider === 'attio', ...r };
+        return { ...base, canCreate: true, ...r };
       } catch (err) {
         log(`CRM Sync with ${PROVIDERS[provider].label} failed: ${err.message}`);
         return { ...base, error: err.message };
