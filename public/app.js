@@ -1323,16 +1323,18 @@ function v3Card(it, accounts) {
         <div class="pr-title">${esc(it.headline || '')}${it.company && !String(it.headline || '').includes(it.company) ? ` · ${esc(it.company)}` : ''}</div>
         <div class="pr-meta">${it.accounts.length ? [...new Set(it.accounts.map((a) => a.name))].map((n) => `<span class="chip info">Connected to ${esc(n)}</span>`).join('') : '<span class="chip neutral">Not connected</span>'}${contactBits(it.contact)}${fitChip(it.research)}</div>
       </div>
-      <div class="pr-score ${scoreClass(it.priority)}" title="Priority (0–100)">${it.priority}</div>
+      <div class="pr-score ${scoreClass(it.priority)}" style="--p:${Math.max(0, Math.min(100, Number(it.priority) || 0))}" title="Priority (0–100)">${it.priority}</div>
     </div>
-    ${it.did ? `<div class="v3-did"><span class="v3-label">What they did</span>${esc(it.did)}</div>
-    <div class="v3-why"><span class="v3-label">Why it's relevant to you</span>${esc(it.why)}${it.approach ? `<div class="muted small">Approach: ${esc(it.approach)}</div>` : ''}</div>`
+    ${it.did ? `<div class="v3-reason"><div class="v3-did"><span class="v3-label">What they did</span>${esc(it.did)}</div>
+    <div class="v3-why"><span class="v3-label">Why it's relevant to you</span>${esc(it.why)}${it.approach ? `<div class="muted small">Approach: ${esc(it.approach)}</div>` : ''}</div></div>`
     : `<div class="v3-why"><span class="v3-label">Why now</span>${esc(it.why)}${it.approach ? `<div class="muted small">Approach: ${esc(it.approach)}</div>` : ''}</div>`}
-    <details class="v3-signals"><summary>${it.signals.length} ${it.signals.length === 1 ? 'signal' : 'signals'}</summary><ul>${signals}</ul></details>
-    ${researchBlock(it)}
+    <div class="v3-tools">
+      <details class="v3-signals"><summary>${it.signals.length} ${it.signals.length === 1 ? 'signal' : 'signals'}</summary><ul>${signals}</ul></details>
+      ${researchBlock(it)}
+      ${dr || it.sent || flowActive(it) ? '' : `<div class="pr-actions">${senderSelect}<button class="small primary" data-v3-gen="${it.id}">${isConnected ? 'Write message' : 'Write connection request'}</button><button class="small ghost" data-v3-dismiss="${it.id}" title="Remove from the list for 30 days">Not now</button></div>`}
+    </div>
     ${draft}${sent}
     ${v3FlowBlock(it)}
-    ${dr || it.sent || flowActive(it) ? '' : `<div class="pr-actions">${senderSelect}<button class="small primary" data-v3-gen="${it.id}">${isConnected ? 'Write message' : 'Write connection request'}</button><button class="small ghost" data-v3-dismiss="${it.id}" title="Remove from the list for 30 days">Not now</button></div>`}
   </article>`;
 }
 function fmtDate(s) { const d = new Date(s); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); }

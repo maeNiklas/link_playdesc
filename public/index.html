@@ -184,15 +184,17 @@
             <button id="v3-refresh" class="small">Make a new list</button>
           </div>
         </div>
-        <div class="v3-crit" id="v3-crit" hidden>
-          <label><input type="checkbox" id="v3-crit-on"> <span>Use company criteria</span></label>
-          <span class="muted small" id="v3-crit-info"></span>
+        <div class="v3-toolbar">
+          <ol class="v3-steps">
+            <li data-step="1"><span>1</span>Pick people</li>
+            <li data-step="2"><span>2</span>Write messages</li>
+            <li data-step="3"><span>3</span>Edit &amp; send</li>
+          </ol>
+          <div class="v3-crit" id="v3-crit" hidden>
+            <label><input type="checkbox" id="v3-crit-on"> <span>Use company criteria</span></label>
+            <span class="muted small" id="v3-crit-info"></span>
+          </div>
         </div>
-        <ol class="v3-steps">
-          <li data-step="1"><span>1</span>Pick people</li>
-          <li data-step="2"><span>2</span>Write messages</li>
-          <li data-step="3"><span>3</span>Edit &amp; send</li>
-        </ol>
         <div id="v3-level" class="v3-level" hidden>
           <div class="v3-level-head">
             <label for="v3-level-range">How closely must the activity match your Context?</label>
@@ -206,25 +208,25 @@
           <div class="v3-discover-head">
             <div>
               <strong>Who to search for</strong>
-              <p class="muted small" id="v3-discover-why">Written by the AI from your Context. Change it in your own words – who, what kind of companies, where – before you search.</p>
+              <p class="muted small" id="v3-discover-why">Written by the AI from your Context – edit freely before you search.</p>
             </div>
             <button type="button" class="small" id="v3-discover-suggest">Write again from Context</button>
           </div>
-          <textarea name="prompt" id="v3-discover-prompt" rows="5" maxlength="2000" placeholder="E.g. Find Heads of Sales and CEOs at B2B software companies in Sweden with 20–200 employees. Search among 2nd-degree connections."></textarea>
+          <textarea name="prompt" id="v3-discover-prompt" rows="3" maxlength="2000" placeholder="E.g. Find Heads of Sales and CEOs at B2B software companies in Sweden with 20–200 employees. Search among 2nd-degree connections."></textarea>
           <p class="muted small" id="v3-discover-used" hidden></p>
-          <div class="row"><button type="submit" class="primary" id="v3-discover-go">Search LinkedIn</button><span class="muted small">Searches from your LinkedIn account. People you're already connected to or wrote to recently are left out.</span></div>
+          <div class="row"><button type="submit" class="primary" id="v3-discover-go">Search LinkedIn</button><span class="muted small">Connections and people you wrote to recently are left out.</span></div>
         </form>
         <form id="v3-engaged" class="v3-discover panel" hidden>
           <div class="v3-discover-head">
             <div>
               <strong>Topics to look for on LinkedIn</strong>
-              <p class="muted small">Suggested by the AI from your Context. One per line – short words or phrases your buyers post and talk about. We search posts from the last 30 days and look at who wrote, commented on and reacted to the relevant ones.</p>
+              <p class="muted small">One per line – phrases your buyers post about. We check who wrote, commented and reacted in the last 30 days.</p>
             </div>
             <button type="button" class="small" id="v3-engaged-suggest">Suggest from Context</button>
           </div>
-          <textarea name="topics" id="v3-engaged-topics" rows="4" maxlength="600" placeholder="E.g.&#10;sales prospecting&#10;LinkedIn selling&#10;pipeline growth"></textarea>
+          <textarea name="topics" id="v3-engaged-topics" rows="3" maxlength="600" placeholder="E.g.&#10;sales prospecting&#10;LinkedIn selling&#10;pipeline growth"></textarea>
           <p class="muted small" id="v3-engaged-status" hidden></p>
-          <div class="row"><button type="submit" class="primary" id="v3-engaged-go">Search LinkedIn now</button><span class="muted small">Searches from your LinkedIn account (uses LinkupAPI credits). People in cool down or a conversation are left out.</span></div>
+          <div class="row"><button type="submit" class="primary" id="v3-engaged-go">Search LinkedIn now</button><span class="muted small">People in cool down or a conversation are left out.</span></div>
         </form>
         <div id="v3-notice" class="notice"></div>
         <div id="v3-bulk" class="v3-bulk" hidden>
