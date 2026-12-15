@@ -985,3 +985,20 @@ details.v3-limits > p { margin-top: 0; }
   #ad-table tr.ad-row:hover { background: var(--hover); }
   #ad-table td.empty-row { display: block; padding: 14px; }
 }
+
+/* Admin: connected LinkedIn accounts of people who don't use playdesc */
+.ad-idle { margin-top: 28px; }
+.ad-idle h2 { font-size: 17px; margin: 0 0 4px; }
+.ad-idle-head p { margin: 0 0 10px; max-width: 820px; }
+#ad-idle-table th:first-child, #ad-idle-table td:first-child { width: 36px; text-align: center; }
+#ad-idle-table input[type=checkbox] { width: 16px; height: 16px; margin: 0; }
+#ad-idle-table td { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  #ad-idle-table, #ad-idle-table tbody { display: block; }
+  #ad-idle-table thead { display: none; }
+  #ad-idle-table tr { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 4px 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  #ad-idle-table td { display: block; padding: 0; border: 0 !important; }
+  #ad-idle-table td:first-child { grid-row: span 4; width: auto; text-align: left; }
+  #ad-idle-table td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  #ad-idle-table td.empty-row { grid-column: 1 / -1; }
+}

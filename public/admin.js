@@ -116,6 +116,7 @@ async function showList() {
       + ' Each has its own copy of the app: its own users, Context, contacts, LinkedIn accounts and settings.';
     adTenants = tenants;
     renderList();
+    loadIdle();
   } catch (err) {
     body.innerHTML = `<tr><td colspan="8" class="empty-row">${esc(err.message)}</td></tr>`;
   }
@@ -603,3 +604,69 @@ $('#ad-d-delete').addEventListener('click', async () => {
 });
 
 start();
+
+// ---------- Connected LinkedIn accounts of people who don't use playdesc ----------
+let idleAccounts = [];
+const idleKey = (a) => `${a.tenantId}|${a.accountId}`;
+async function loadIdle() {
+  const body = $('#ad-idle-table tbody');
+  body.innerHTML = '<tr><td colspan="5" class="empty-row">Loading…</td></tr>';
+  try {
+    idleAccounts = (await api('/admin/linkedin-accounts')).accounts;
+    renderIdle();
+  } catch (err) { body.innerHTML = `<tr><td colspan="5" class="empty-row">${esc(err.message)}</td></tr>`; }
+}
+function idleDays(a) { return a.lastLogin ? Math.floor((Date.now() - new Date(a.lastLogin).getTime()) / DAY_MS) : Infinity; }
+function renderIdle() {
+  const body = $('#ad-idle-table tbody');
+  const min = Number($('#ad-idle-days').value);
+  const shown = idleAccounts.filter((a) => !min || idleDays(a) >= min);
+  const total = idleAccounts.length;
+  $('#ad-idle-count').textContent = `${shown.length} of ${total} connected ${total === 1 ? 'account' : 'accounts'}`;
+  $('#ad-idle-all').checked = false;
+  if (!shown.length) {
+    body.innerHTML = `<tr><td colspan="5" class="empty-row">${min ? `No connected accounts whose owner has been away for ${min}+ days.` : 'No connected LinkedIn accounts.'}</td></tr>`;
+    updateIdleButton();
+    return;
+  }
+  body.innerHTML = shown.map((a) => {
+    const d = idleDays(a);
+    const when = a.lastLogin ? `${fmt(a.lastLogin)} <span class="muted small">· ${d === 0 ? 'today' : `${d} ${d === 1 ? 'day' : 'days'} ago`}</span>` : '<span class="chip warn">Never</span>';
+    return `<tr>
+      <td><input type="checkbox" data-idle="${esc(idleKey(a))}" aria-label="Select ${esc(a.accountName)}"></td>
+      <td data-label="LinkedIn account"><strong>${esc(a.accountName)}</strong>${a.main ? ' <span class="chip neutral">Main</span>' : ''}${a.status && a.status !== 'connected' ? ` <span class="chip warn">${esc(a.status)}</span>` : ''}</td>
+      <td data-label="Customer">${esc(a.tenantName)}${a.own ? ' <span class="chip info">You</span>' : ''}${a.tenantStatus !== 'active' ? ` <span class="chip neutral">${esc(a.tenantStatus)}</span>` : ''}</td>
+      <td data-label="Owner">${a.owner ? esc(a.owner) : '<span class="muted">No owner – the customer\'s latest login counts</span>'}</td>
+      <td data-label="Owner's last login">${when}</td>
+    </tr>`;
+  }).join('');
+  $$('[data-idle]').forEach((c) => c.addEventListener('change', updateIdleButton));
+  updateIdleButton();
+}
+function updateIdleButton() {
+  const n = $$('[data-idle]:checked').length;
+  $('#ad-idle-go').disabled = !n;
+  $('#ad-idle-go').textContent = n ? `Disconnect ${n} selected` : 'Disconnect selected';
+}
+$('#ad-idle-days').addEventListener('change', renderIdle);
+$('#ad-idle-all').addEventListener('change', (e) => { $$('[data-idle]').forEach((c) => { c.checked = e.target.checked; }); updateIdleButton(); });
+$('#ad-idle-go').addEventListener('click', async () => {
+  const keys = new Set($$('[data-idle]:checked').map((c) => c.dataset.idle));
+  const picked = idleAccounts.filter((a) => keys.has(idleKey(a)));
+  if (!picked.length) return;
+  const own = picked.filter((a) => a.own).length;
+  const list = picked.slice(0, 12).map((a) => `• ${a.accountName} (${a.tenantName})`).join('\n') + (picked.length > 12 ? `\n… and ${picked.length - 12} more` : '');
+  if (!confirm(`Disconnect ${picked.length} LinkedIn ${picked.length === 1 ? 'account' : 'accounts'}?\n\n${list}\n\nEach account is logged out of LinkupAPI and removed from its customer – nothing more is sent, searched or checked from it. Contacts and history are kept. The person can connect again later.${own ? `\n\n${own} of them belong to your own company.` : ''}`)) return;
+  const btn = $('#ad-idle-go');
+  btn.disabled = true;
+  let ok = 0;
+  const failed = [];
+  for (const a of picked) {
+    btn.textContent = `Disconnecting… ${ok + failed.length + 1}/${picked.length}`;
+    try { await api(`/admin/tenants/${a.tenantId}/linkedin/${encodeURIComponent(a.accountId)}/disconnect`, { body: {} }); ok++; }
+    catch (err) { failed.push(`${a.accountName}: ${err.message}`); }
+  }
+  if (failed.length) toast(`${ok} disconnected, ${failed.length} failed – ${failed[0]}`, true);
+  else toast(`${ok} LinkedIn ${ok === 1 ? 'account' : 'accounts'} disconnected`);
+  showList();
+});

@@ -432,3 +432,25 @@ test('making a profile-viewer list fetches new viewers from LinkedIn first and s
     assert.equal(again.fetched, 0);
   } finally { server.close(); }
 });
+
+test('admin: connected LinkedIn accounts with the owner\'s last login, and disconnecting an idle one', async () => {
+  const { server, call, login, getCtx } = await startServer();
+  try {
+    const niklas = await login('Niklas', 'adminpass');
+    const lisa = await login('Lisa', 'lisapass');
+    assert.equal((await call('/api/admin/linkedin-accounts', { cookie: lisa })).status, 403);
+    const { tenant } = (await call('/api/admin/tenants', { cookie: niklas, body: { name: 'Idle AB' } })).body;
+    await call(`/api/admin/tenants/${tenant.id}`, { cookie: niklas, method: 'PUT', body: { accountIds: ['mock-account-2'] } });
+    const ctx = await getCtx(tenant.id);
+    const u = await ctx.db.get("INSERT INTO users (name, password_hash, role, last_login_at) VALUES ('Olle', 'x', 'user', now() - interval '45 days') RETURNING id");
+    await ctx.db.run("INSERT INTO linkedin_owners (account_id, user_key, user_name, account_name) VALUES ('mock-account-2', $1, 'Olle', 'Olle Idle')", [`u:${u.id}`]);
+    const list = (await call('/api/admin/linkedin-accounts', { cookie: niklas })).body.accounts;
+    const idle = list.find((a) => a.tenantId === tenant.id);
+    assert.equal(idle.owner, 'Olle');
+    assert.ok(Date.now() - new Date(idle.lastLogin).getTime() > 44 * 86400000);
+    assert.equal(list[0].tenantId, tenant.id); // the longest away comes first
+    assert.equal((await call(`/api/admin/tenants/${tenant.id}/linkedin/mock-account-2/disconnect`, { cookie: niklas, body: {} })).status, 200);
+    assert.ok(!(await call('/api/admin/linkedin-accounts', { cookie: niklas })).body.accounts.some((a) => a.tenantId === tenant.id));
+    await assert.rejects((await getCtx(tenant.id)).linkup.sendMessageFor('mock-account-2', 'https://www.linkedin.com/in/x-connected', 'hi'), /isn't connected to this account/);
+  } finally { server.close(); }
+});

@@ -92,6 +92,31 @@
               <tbody></tbody>
             </table>
           </div>
+
+          <div class="ad-idle" id="ad-idle">
+            <div class="ad-idle-head">
+              <div>
+                <h2>Connected LinkedIn accounts</h2>
+                <p class="muted small">Every connected account is checked in the background (inbox, new contacts, activity) and uses LinkupAPI. Disconnect the accounts of people who don't use playdesc – the account is logged out of LinkupAPI and nothing more is run for it. Contacts and history are kept, and the person can connect again whenever they want.</p>
+              </div>
+            </div>
+            <div class="ad-filters">
+              <select id="ad-idle-days" aria-label="Show">
+                <option value="30">Owner not logged in for 30+ days</option>
+                <option value="60">Owner not logged in for 60+ days</option>
+                <option value="90">Owner not logged in for 90+ days</option>
+                <option value="0">All connected accounts</option>
+              </select>
+              <button type="button" class="small danger" id="ad-idle-go" disabled>Disconnect selected</button>
+              <span class="muted small" id="ad-idle-count"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="grid" id="ad-idle-table">
+                <thead><tr><th><input type="checkbox" id="ad-idle-all" aria-label="Select all"></th><th>LinkedIn account</th><th>Customer</th><th>Owner</th><th>Owner's last login</th></tr></thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
         </section>
 
         <!-- One customer -->

@@ -1213,6 +1213,42 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     res.json(await deliverInvite(req, inv, { send: (req.body || {}).send !== false }));
   }));
 
+  // Every connected LinkedIn account across the customers, with who owns it and when they last logged in –
+  // so accounts of people who don't use playdesc can be disconnected (then nothing is run against LinkupAPI for them).
+  app.get('/api/admin/linkedin-accounts', requirePlatformAdmin, wrap(async (req, res) => {
+    const { tenants } = await getCtx.root();
+    await pinLegacyTenants(tenants);
+    const out = [];
+    for (const t of await tenants.all({ fresh: true })) {
+      const ids = Array.isArray(t.account_ids) ? t.account_ids : [];
+      if (!ids.length) continue;
+      const ctx = await getCtx(t.id);
+      const owners = await ctx.db.all('SELECT account_id, user_key, user_name, account_name FROM linkedin_owners').catch(() => []);
+      const userRows = await ctx.db.all('SELECT id, name, last_login_at FROM users').catch(() => []);
+      let envLogin = null;
+      if (t.id === 1) envLogin = ((await ctx.db.get("SELECT value FROM settings WHERE key = 'env_last_login'").catch(() => null)) || {}).value || null;
+      const tenantLogin = [envLogin, ...userRows.map((u) => u.last_login_at)].filter(Boolean).map((d) => new Date(d)).sort((x, y) => y - x)[0] || null;
+      let names = new Map();
+      try { names = new Map((await getCtx.accountsOnKey(t)).map((a) => [a.id, a])); } catch { /* LinkupAPI not reachable: use what we know */ }
+      for (const id of ids) {
+        const o = owners.find((x) => x.account_id === id);
+        let ownerLogin = null;
+        if (o && o.user_key.startsWith('u:')) ownerLogin = (userRows.find((u) => `u:${u.id}` === o.user_key) || {}).last_login_at || null;
+        else if (o && o.user_key.startsWith('env:')) ownerLogin = envLogin;
+        const a = names.get(id);
+        const lastLogin = o ? ownerLogin : tenantLogin; // no owner: the customer's latest login counts
+        out.push({
+          tenantId: t.id, tenantName: t.name, own: t.id === 1, tenantStatus: t.status,
+          accountId: id, accountName: (a && a.name) || (o && o.account_name) || id, status: a ? a.status : null,
+          owner: o ? o.user_name : null, lastLogin: lastLogin ? new Date(lastLogin).toISOString() : null,
+          main: t.main_account_id === id,
+        });
+      }
+    }
+    out.sort((x, y) => (x.lastLogin ? new Date(x.lastLogin).getTime() : 0) - (y.lastLogin ? new Date(y.lastLogin).getTime() : 0));
+    res.json({ accounts: out });
+  }));
+
   app.post('/api/admin/tenants/:id/linkedin/:accountId/disconnect', requirePlatformAdmin, wrap(async (req, res) => {
     const { tenants } = await getCtx.root();
     const t = await tenants.get(toId(req.params.id), { fresh: true });
