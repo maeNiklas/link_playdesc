@@ -114,7 +114,42 @@ async function showList() {
     $('#ad-count').textContent = `${tenants.length} ${tenants.length === 1 ? 'customer' : 'customers'} · ${paying.length} paying, ${kr(mrr)} per month in total`
       + (pricing ? ` (${kr(pricing.base)}/month incl. ${pricing.included} LinkedIn accounts, ${kr(pricing.extra)}/month per extra account).` : '.')
       + ' Each has its own copy of the app: its own users, Context, contacts, LinkedIn accounts and settings.';
-    body.innerHTML = tenants.map((t) => {
+    adTenants = tenants;
+    renderList();
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="9" class="empty-row">${esc(err.message)}</td></tr>`;
+  }
+}
+
+// ---------- Customer list: alphabetical order and filters ----------
+let adTenants = [];
+const DAY_MS = 86400000;
+/** What the customer pays as, for the plan filter. */
+function planKind(t) {
+  if (t.own) return 'own';
+  const st = t.access && t.access.state;
+  if (st === 'payment_required') return 'locked';
+  if (st === 'subscribed') return 'card';
+  if (st === 'trial') return 'trial';
+  return t.plan === 'free' ? 'free' : 'invoice';
+}
+const hasLinkedIn = (t) => t.accountIds == null || t.accountIds.length > 0;
+const loggedInRecently = (t) => !!t.lastLogin && Date.now() - new Date(t.lastLogin).getTime() <= 30 * DAY_MS;
+function renderList() {
+  const body = $('#ad-table tbody');
+  const f = { q: $('#ad-f-q').value.trim().toLowerCase(), plan: $('#ad-f-plan').value, login: $('#ad-f-login').value, li: $('#ad-f-li').value };
+  const shown = [...adTenants]
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'sv', { sensitivity: 'base' }))
+    .filter((t) => (!f.q || [t.name, t.contactName, t.contactEmail].some((x) => String(x || '').toLowerCase().includes(f.q)))
+      && (!f.plan || planKind(t) === f.plan)
+      && (!f.login || (f.login === 'recent') === loggedInRecently(t))
+      && (!f.li || (f.li === 'yes') === hasLinkedIn(t)));
+  const filtered = !!(f.q || f.plan || f.login || f.li);
+  $('#ad-f-clear').hidden = !filtered;
+  $('#ad-f-count').textContent = filtered ? `Showing ${shown.length} of ${adTenants.length}` : '';
+  if (!shown.length) { body.innerHTML = '<tr><td colspan="9" class="empty-row">No customers match the filters.</td></tr>'; return; }
+  {
+    body.innerHTML = shown.map((t) => {
       const [lbl, cls] = STATUS[t.status] || [t.status, 'neutral'];
       return `<tr class="ad-row" data-id="${t.id}">
         <td><strong>${esc(t.name)}</strong>${t.own ? ' <span class="chip info">You</span>' : ''}<div class="muted small">${t.contactName || t.contactEmail ? esc([t.contactName, t.contactEmail].filter(Boolean).join(' · ')) : `Added ${esc(fmtDay(t.createdAt))}`}</div></td>
@@ -131,10 +166,11 @@ async function showList() {
     $$('[data-manage]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openCustomer(Number(b.dataset.manage)); }));
     $$('[data-open-app]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openApp(b.dataset.openApp); }));
     $$('.ad-row').forEach((r) => r.addEventListener('click', () => openCustomer(Number(r.dataset.id))));
-  } catch (err) {
-    body.innerHTML = `<tr><td colspan="9" class="empty-row">${esc(err.message)}</td></tr>`;
   }
 }
+['#ad-f-plan', '#ad-f-login', '#ad-f-li'].forEach((sel) => $(sel).addEventListener('change', renderList));
+$('#ad-f-q').addEventListener('input', renderList);
+$('#ad-f-clear').addEventListener('click', () => { ['#ad-f-q', '#ad-f-plan', '#ad-f-login', '#ad-f-li'].forEach((sel) => { $(sel).value = ''; }); renderList(); });
 /** Is Stripe ready: key in Vercel, webhook registered? */
 async function loadStripeStatus() {
   const box = $('#ad-stripe');

@@ -252,7 +252,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
       }
     } else if (users.length) {
       const u = envUser(n);
-      if (u && safeEqual(password, u.password)) session = { name: u.name, tid: 1 };
+      if (u && safeEqual(password, u.password)) {
+        session = { name: u.name, tid: 1 };
+        // Users from APP_USERS have no row in users – remember their last login so the admin list can show it.
+        try {
+          await (await getCtx(1)).db.run(`INSERT INTO settings (key, value) VALUES ('env_last_login', $1)
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [new Date().toISOString()]);
+        } catch { /* not important enough to stop the login */ }
+      }
     } else if (appPassword && safeEqual(password, appPassword)) {
       session = { name: n, tid: 1 };
     }
@@ -1093,7 +1100,14 @@ function createApp({ getCtx, users = [], appPassword, sessionSecret, cronSecret,
     const list = [];
     for (const t of await tenants.all({ fresh: true })) {
       let lastLogin = null;
-      try { lastLogin = (await (await getCtx(t.id)).db.get('SELECT MAX(last_login_at) AS at FROM users')).at; } catch { /* schema missing */ }
+      try {
+        const tdb = (await getCtx(t.id)).db;
+        lastLogin = (await tdb.get('SELECT MAX(last_login_at) AS at FROM users')).at;
+        if (t.id === 1) {
+          const env = await tdb.get("SELECT value FROM settings WHERE key = 'env_last_login'");
+          if (env && env.value && (!lastLogin || new Date(env.value) > new Date(lastLogin))) lastLogin = env.value;
+        }
+      } catch { /* schema missing */ }
       list.push({ ...publicTenant(t), users: byT(counts, t.id) + (t.id === 1 ? users.length : 0), pendingInvites: byT(invites, t.id), lastLogin });
     }
     res.json({ tenants: list, me: req.user, current: req.tenantId, pricing: PRICING });

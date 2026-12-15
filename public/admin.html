@@ -63,6 +63,29 @@
             <button id="ad-new" class="primary">+ New customer</button>
           </div>
           <div class="notice" id="ad-stripe"></div>
+          <div class="ad-filters" id="ad-filters">
+            <input type="search" id="ad-f-q" placeholder="Search customers…" aria-label="Search customers">
+            <select id="ad-f-plan" aria-label="Plan">
+              <option value="">All plans</option>
+              <option value="free">Free</option>
+              <option value="trial">Free until a date</option>
+              <option value="card">Paid · card</option>
+              <option value="invoice">Paid · invoice</option>
+              <option value="locked">Locked – not paid</option>
+            </select>
+            <select id="ad-f-login" aria-label="Last login">
+              <option value="">Any login</option>
+              <option value="recent">Logged in the last 30 days</option>
+              <option value="inactive">Not logged in the last 30 days</option>
+            </select>
+            <select id="ad-f-li" aria-label="LinkedIn">
+              <option value="">Any LinkedIn</option>
+              <option value="yes">LinkedIn connected</option>
+              <option value="no">No LinkedIn connected</option>
+            </select>
+            <button type="button" id="ad-f-clear" class="small ghost" hidden>Clear filters</button>
+            <span class="muted small" id="ad-f-count"></span>
+          </div>
           <div class="table-wrap">
             <table class="grid" id="ad-table">
               <thead><tr><th>Customer</th><th>Plan</th><th>Price / month</th><th>Status</th><th>Users</th><th>Pending invites</th><th>LinkedIn</th><th>Last login</th><th></th></tr></thead>
