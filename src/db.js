@@ -92,6 +92,16 @@ const SCHEMA = `
   ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS full_sync_offset INTEGER;
   ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS full_sync_total INTEGER;
   ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS full_sync_error TEXT;
+  -- cache = LinkupAPI's stored copy (free) | live = read from LinkedIn because there was no copy
+  ALTER TABLE linkedin_sync ADD COLUMN IF NOT EXISTS full_sync_mode TEXT;
+  -- Who LinkedIn said is NOT a 1st-degree connection of an account, so the check isn't repeated every time
+  CREATE TABLE IF NOT EXISTS connection_checks (
+    account_id TEXT NOT NULL,
+    profile_url TEXT NOT NULL,
+    status TEXT NOT NULL,
+    checked_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (account_id, profile_url)
+  );
 
   -- Version 2: contacts' activities (feed and watched contacts)
   CREATE TABLE IF NOT EXISTS linkedin_activities (

@@ -7,6 +7,9 @@
 
 const { httpError } = require('./outreach');
 const { normalizeLinkedinUrl } = require('./csv');
+const { rememberConnection } = require('./connections');
+
+const CHECK_CACHE_DAYS = 5; // how long a "not connected" answer from LinkedIn is trusted
 const { fitInviteNote, inviteRule, languageInstruction, TEXT_SCHEMA, MESSAGE_MAX, INVITE_NOTE_MAX } = require('./prospects');
 
 const SOURCES = ['all', 'activity', 'viewers', 'discover', 'engaged'];
@@ -260,7 +263,11 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
 
   async function connectedAccounts(keys) {
     if (!keys.length) return {};
-    const rows = await db.all('SELECT DISTINCT profile_url, account_id, account_name FROM linkedin_connections WHERE profile_url = ANY($1::text[])', [keys]);
+    // Synced connections, plus people whose profile LinkedIn showed as "1st degree" to an account
+    // (profile viewers and profiles fetched while writing) – the synced network can be incomplete.
+    const rows = await db.all(`SELECT DISTINCT profile_url, account_id, account_name FROM linkedin_connections WHERE profile_url = ANY($1::text[])
+      UNION SELECT public_url, account_id, account_name FROM profile_viewers WHERE public_url = ANY($1::text[]) AND relationship ILIKE '1st%'
+      UNION SELECT profile_url, fetched_by, NULL FROM person_profiles WHERE profile_url = ANY($1::text[]) AND fetched_by IS NOT NULL AND data->>'relationship' ILIKE '1st%'`, [keys]);
     // A LinkedIn account that is reconnected in LinkupAPI gets a new id, while the connections synced
     // earlier keep the old one. Map them to the current account with the same name, so the person
     // still counts as connected to the account we send from.
@@ -270,7 +277,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     const byName = new Map((current || []).filter((a) => a.name).map((a) => [String(a.name).toLowerCase(), a]));
     const out = {};
     for (const r of rows) {
-      let acc = { id: r.account_id, name: r.account_name || r.account_id };
+      let acc = { id: r.account_id, name: byId.get(r.account_id)?.name || r.account_name || r.account_id };
       if (current && !byId.has(r.account_id)) {
         const same = r.account_name && byName.get(String(r.account_name).toLowerCase());
         if (!same) continue; // an account that is no longer connected can't send anything
@@ -281,6 +288,53 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       if (!list.some((x) => x.id === acc.id || (x.name && String(x.name).toLowerCase() === String(acc.name).toLowerCase()))) list.push(acc);
     }
     return out;
+  }
+
+  /**
+   * Asks LinkedIn (check_invitation, 0 credits) whether people we don't know to be connected are in fact
+   * 1st-degree connections of one of the accounts. Confirmed connections are stored, so later lists know it;
+   * "not connected" answers are remembered for a few days so the same pair isn't asked again.
+   */
+  async function verifyConnections(people, connected, { maxChecks = 24, timeBudgetMs = 12000, concurrency = 6 } = {}) {
+    const todo = people.filter((p) => p.key && /linkedin\.com\/in\//i.test(p.profile_url || p.key) && !(connected[p.key] || []).length);
+    if (!todo.length || !linkup.checkConnectionFor) return 0;
+    let accounts;
+    try { accounts = await listAccounts(); } catch { return 0; }
+    if (!accounts.length) return 0;
+    const recent = await db.all(`SELECT account_id, profile_url FROM connection_checks WHERE profile_url = ANY($1::text[])
+      AND checked_at > now() - interval '${CHECK_CACHE_DAYS} days'`, [todo.map((p) => p.key)]);
+    const skip = new Set(recent.map((r) => `${r.account_id} ${r.profile_url}`));
+    const pairs = [];
+    for (const p of todo) {
+      // The account whose profile they viewed first: that is where a connection is most likely.
+      const viewed = (p.signals || []).filter((s) => s.viewed_account_id).map((s) => s.viewed_account_id);
+      const ordered = [...accounts].sort((a, b) => (viewed.includes(b.id) ? 1 : 0) - (viewed.includes(a.id) ? 1 : 0));
+      for (const a of ordered) if (!skip.has(`${a.id} ${p.key}`)) pairs.push({ p, a });
+    }
+    const started = Date.now();
+    const found = new Set();
+    let added = 0;
+    const queue = pairs.slice(0, maxChecks);
+    async function worker() {
+      while (queue.length && Date.now() - started < timeBudgetMs) {
+        const { p, a } = queue.shift();
+        if (found.has(`${p.key} ${a.id}`)) continue;
+        let status;
+        try { ({ status } = await linkup.checkConnectionFor(a.id, p.profile_url || p.key)); } catch (err) { log(`Could not check ${p.name || p.key} for ${a.name}: ${err.message}`); continue; }
+        if (status === 'connected') {
+          await rememberConnection(db, { accountId: a.id, accountName: a.name, profileUrl: p.key, name: p.name, jobTitle: p.headline, picture: p.picture });
+          (connected[p.key] ||= []).push({ id: a.id, name: a.name });
+          found.add(`${p.key} ${a.id}`);
+          added++;
+        } else if (status && status !== 'unknown') {
+          await db.run(`INSERT INTO connection_checks (account_id, profile_url, status) VALUES ($1, $2, $3)
+            ON CONFLICT (account_id, profile_url) DO UPDATE SET status = EXCLUDED.status, checked_at = now()`, [a.id, p.key, status]);
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+    if (added) log(`Found ${added} more 1st-degree connection${added === 1 ? '' : 's'} by asking LinkedIn`);
+    return added;
   }
 
   // ---------- Find new people (LinkedIn search from the Context) ----------
@@ -746,6 +800,10 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
     if (!list) throw httpError(404, 'The list does not exist.');
     const items = await db.all('SELECT * FROM today_items WHERE list_id = $1 AND NOT dismissed ORDER BY rank', [listId]);
     const connected = await connectedAccounts(items.map((i) => i.person_key));
+    try {
+      await verifyConnections(items.map((i) => ({ key: i.person_key, profile_url: i.profile_url, name: i.name, headline: i.headline, picture: i.picture,
+        signals: typeof i.signals === 'string' ? JSON.parse(i.signals) : i.signals || [] })), connected);
+    } catch (err) { log(`Could not verify connections: ${err.message}`); }
     const criteriaNow = await getCompanyCriteria();
     // People who went into cool down after the list was made (written to from another list or page) leave the list.
     const cooled = excludedKeys ? await excludedKeys(items.map((i) => ({ key: i.person_key, name: i.name, profile_url: i.profile_url }))) : new Set();
@@ -874,6 +932,7 @@ function createTodayService({ db, linkup, ai, contextText, listAccounts, activit
       if (status === 'connected') mode = 'message';
       else if (status === 'pending_sent') throw httpError(409, `${sender.name} has already sent ${it.name} a connection request that is waiting for a reply.`);
       else mode = 'invite';
+      if (status === 'connected') await rememberConnection(db, { accountId: sender.id, accountName: sender.name, profileUrl: it.key, name: it.name, jobTitle: it.headline, picture: it.picture });
     }
     const hist = await historyBetween(sender, it);
     const viewedSender = it.signals.some((s) => s.type === 'viewer' && s.viewed_account_id === sender.id);

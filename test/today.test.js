@@ -241,3 +241,26 @@ test('research: ChatGPT with web search runs in the background; the message can 
   assert.match(msgPrompt.prompt, /Acme hires 5 sellers/);
   assert.match(msgPrompt.system, /never say or imply that you researched them/);
 });
+
+test('people the synced network lacks are checked with LinkedIn and shown as connected', async () => {
+  const { db, svc, linkup, calls } = await setup();
+  // Mia viewed Lisa's profile; she is a 1st-degree connection of Lisa (a2) but not in the synced network.
+  await db.run(`INSERT INTO profile_viewers (account_id, account_name, viewer_url, public_url, name, headline, enriched_at, score, reason, scored_at)
+    VALUES ('a2', 'Lisa', 'https://www.linkedin.com/in/ACoAAMia', $1, 'Mia Lund', 'CFO, Beta', now(), 70, 'CFO', now())`, [URL('mia')]);
+  // Per: LinkedIn showed his profile as 1st degree to Niklas when it was fetched.
+  await db.run(`INSERT INTO profile_viewers (account_id, account_name, viewer_url, public_url, name, headline, enriched_at, score, reason, scored_at, relationship)
+    VALUES ('a1', 'Niklas', 'https://www.linkedin.com/in/ACoAAPer', $1, 'Per Ås', 'CEO, Gamma', now(), 70, 'CEO', now(), '1st degree')`, [URL('per')]);
+  linkup.checkConnectionFor = async (acc, url) => { calls.push(['check', acc, url]); return { status: acc === 'a2' && url === URL('mia') ? 'connected' : 'not_connected' }; };
+  const { items } = await svc.build({ source: 'viewers' });
+  const by = Object.fromEntries(items.map((i) => [i.name, i.accounts.map((a) => a.name)]));
+  assert.deepEqual(by['Mia Lund'], ['Lisa']);
+  assert.deepEqual(by['Per Ås'], ['Niklas'], 'the relationship LinkedIn showed counts');
+  const miaChecks = calls.filter((c) => c[0] === 'check' && c[2] === URL('mia'));
+  assert.equal(miaChecks[0][1], 'a2', 'the viewed account is asked first');
+  assert.ok(await db.get("SELECT 1 FROM linkedin_connections WHERE account_id = 'a2' AND profile_url = $1 AND source = 'check'", [URL('mia')]), 'remembered');
+
+  // Asking again does not call LinkedIn again: positives are stored, negatives cached.
+  const before = calls.filter((c) => c[0] === 'check').length;
+  await svc.latest('viewers');
+  assert.equal(calls.filter((c) => c[0] === 'check').length, before);
+});

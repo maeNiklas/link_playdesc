@@ -5,6 +5,7 @@
 
 const { httpError } = require('./outreach');
 const { normalizeLinkedinUrl } = require('./csv');
+const { rememberConnection } = require('./connections');
 const { fitInviteNote, inviteRule, languageInstruction, SCORE_SCHEMA, TEXT_SCHEMA, MESSAGE_MAX, INVITE_NOTE_MAX } = require('./prospects');
 
 const VIEWERS_COUNT = 50;
@@ -80,6 +81,11 @@ function createViewersService({ db, linkup, ai, contextText, listAccounts, noteM
         [v.id, clip(name, 200), normalizeLinkedinUrl(p.profile_url) || null, clip(p.headline, 300) || '', clip(p.location, 200) || '',
           clip(p.profile_picture_url, 1000) || '', clip(role.title, 200), clip(role.company, 200), clip(p.industry, 200) || '',
           clip(experienceText(p), 1000), clip(p.summary, 1500) || '', clip(p.relationship, 40) || '']);
+        // LinkedIn says they are connected to the viewed account: remember it, the synced network may lack them.
+        if (/^1st/i.test(p.relationship || '')) {
+          await rememberConnection(db, { accountId: v.account_id, accountName: v.account_name, profileUrl: p.profile_url || v.viewer_url,
+            name, jobTitle: p.headline, picture: p.profile_picture_url, memberUrn: p.profile_urn || null });
+        }
       } catch (err) {
         // Keep the viewer (scored on name only) rather than retrying forever.
         await db.run('UPDATE profile_viewers SET enriched_at = now(), enrich_error = $2 WHERE id = $1', [v.id, String(err.message || err).slice(0, 500)]);
@@ -187,8 +193,10 @@ function createViewersService({ db, linkup, ai, contextText, listAccounts, noteM
     if (connectedTo.some((a) => a.id === sender.id)) mode = 'message';
     else {
       const { status } = await linkup.checkConnectionFor(sender.id, profileUrl);
-      if (status === 'connected') mode = 'message';
-      else if (status === 'pending_sent') throw httpError(409, `${sender.name} has already sent ${v.name} a connection request that is waiting for a reply.`);
+      if (status === 'connected') {
+        mode = 'message';
+        await rememberConnection(db, { accountId: sender.id, accountName: sender.name, profileUrl, name: v.name, jobTitle: v.headline, picture: v.picture });
+      } else if (status === 'pending_sent') throw httpError(409, `${sender.name} has already sent ${v.name} a connection request that is waiting for a reply.`);
     }
     const viewedSender = sender.id === v.account_id;
     const cfg = await ai.config();

@@ -116,3 +116,27 @@ test('the whole network is stored from the cache (as baseline), resuming across 
   assert.deepEqual((await svc.fullSyncAll()).results, [], 'not repeated within a day');
   assert.ok(linkup.calls.some(([, off]) => off === 2000));
 });
+
+test('without LinkupAPI\'s cached copy the network is read live once, and confirmed connections can be remembered', async () => {
+  const db = await openDb();
+  const big = Array.from({ length: 1200 }, (_, i) => person(`p${i}`));
+  const linkup = fakeLinkup({ a1: big });
+  const plain = linkup.listConnections;
+  linkup.listConnections = async (id, opts) => (opts.useCache
+    ? { connections: [], hasMore: false, total: 0, cacheSynced: false }
+    : plain(id, opts));
+  const svc = createConnectionsService({ db, linkup, log: () => {} });
+  let r = await svc.fullSyncAll({ timeBudgetMs: 0 });
+  assert.equal(r.done, false);
+  assert.equal(r.results[0].live, true);
+  while (!r.done) r = await svc.fullSyncAll({ timeBudgetMs: 0 });
+  assert.equal((await db.get('SELECT COUNT(*)::int AS n FROM linkedin_connections')).n, 1200);
+  assert.equal((await svc.timeline()).items.length, 0, 'stored as baseline');
+  assert.deepEqual((await svc.fullSyncAll()).results, [], 'a live read is not repeated every day');
+
+  const { rememberConnection } = require('../src/connections');
+  assert.equal(await rememberConnection(db, { accountId: 'a1', accountName: 'Niklas', profileUrl: 'https://www.linkedin.com/in/New-Person/?x=1' }), true);
+  assert.equal(await rememberConnection(db, { accountId: 'a1', profileUrl: 'https://www.linkedin.com/in/new-person' }), false, 'no duplicates');
+  const row = await db.get("SELECT baseline, source FROM linkedin_connections WHERE profile_url = 'https://www.linkedin.com/in/new-person'");
+  assert.deepEqual(row, { baseline: true, source: 'check' });
+});
