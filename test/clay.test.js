@@ -56,7 +56,7 @@ test('Clay: connect (verified, encrypted), pick functions, enrich, send, search'
   const cfg = await clay.connect('clay-key-1234567890', { by: 'Niklas' });
   assert.equal(cfg.connected, true);
   assert.equal(cfg.keyHint, 'clay…7890');
-  assert.deepEqual(cfg.account, { workspace: 'Test Clay workspace', user: 'Test User', credits: 1234.5 });
+  assert.deepEqual(cfg.account, { workspace: 'Test Clay workspace', workspaceId: 'w1', user: 'Test User', credits: 1234.5 });
   const row = await db.get("SELECT value FROM settings WHERE key = 'clay_connection'");
   assert.ok(!row.value.includes('clay-key-1234567890'), 'the key is stored encrypted');
   assert.ok(calls.every((c) => c.url.startsWith('https://api.clay.com/public/v0/')));
@@ -190,4 +190,32 @@ test('the app: Clay settings for admins, Enrich/Send for everyone, Find new peop
     assert.equal((await call('/api/v2/clay/routine/send', { cookie, method: 'PUT', body: { id: 'function:t_push' } })).status, 200);
     assert.equal((await call('/api/v2/clay/send', { cookie: lisa, body: karin })).body.ok, true);
   } finally { server.close(); }
+});
+
+test('one Clay workspace per customer: each customer has its own connection, a workspace can only be connected once', async () => {
+  const getCtx = makeContextFactory({ mock: true, pgliteDir: '', sessionSecret: 's', missingLinkup: [], inviteExpiryDays: 30 });
+  const root = await getCtx.root();
+  const t2 = await root.tenants.create({ name: 'Avisita' });
+  const a = (await getCtx(1)).clay;
+  const b = (await getCtx(t2.id)).clay;
+  await a.connect('clay-key-1234567890', { by: 'Niklas' });
+  await a.setRoutine('enrich', 't_email');
+  // The other customer sees nothing of it
+  assert.equal((await b.publicConfig()).connected, false);
+  await assert.rejects(b.enrich(erik), /isn't connected/);
+  // …and can't connect the same Clay workspace
+  await assert.rejects(b.connect('clay-key-again-1234567890'), (e) => e.status === 409 && /already connected to another customer/.test(e.message));
+  // Its own workspace works, with its own settings
+  const cb = await b.connect('clay-key-other-1234567890');
+  assert.equal(cb.account.workspace, 'Other Clay workspace');
+  assert.equal(cb.enrich, null);
+  assert.equal((await a.publicConfig()).enrich.id, 'function:t_email');
+  // The same customer can replace its own key; after a disconnect the workspace is free again
+  assert.equal((await a.connect('clay-key-replaced-1234567890')).enrich.id, 'function:t_email');
+  await a.disconnect();
+  await b.disconnect();
+  assert.equal((await b.connect('clay-key-1234567890')).account.workspace, 'Test Clay workspace');
+  // Moving to another workspace frees the old one
+  await b.connect('clay-key-other-1234567890');
+  assert.equal((await a.connect('clay-key-1234567890')).connected, true);
 });

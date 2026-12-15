@@ -148,7 +148,7 @@ function mockFetch() {
     const key = (opts.headers || {})['clay-api-key'] || '';
     if (/bad|wrong/i.test(key)) return json({ message: 'Authentication failed' }, 401);
     const body = opts.body ? JSON.parse(opts.body) : null;
-    if (p === '/me') return json({ user: { id: 'u1', name: 'Test User', email: null, role: 'workspace-admin' }, workspace: { id: 'w1', name: 'Test Clay workspace' } });
+    if (p === '/me') return json({ user: { id: 'u1', name: 'Test User', email: null, role: 'workspace-admin' }, workspace: /other/i.test(key) ? { id: 'w2', name: 'Other Clay workspace' } : { id: 'w1', name: 'Test Clay workspace' } });
     if (p === '/credits/balance') return json({ balance: 1234.5 });
     if (p === '/routines') return json({ data: [
       { id: 'function:t_email', type: 'function', name: 'Find work email', description: 'Work email from name and company domain', source: 'managed', is_runnable: true,
@@ -212,7 +212,11 @@ function routineId(raw) {
   return id;
 }
 
-function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = console.log }) {
+/**
+ * rootDb + tenantId (optional): one Clay workspace can only be connected to one customer in playdesc.
+ * The claim is kept in platform.kv as "clay_workspace:<workspace id>" → customer id.
+ */
+function createClayService({ db, rootDb = null, tenantId = null, tenantName = '', secret, fetchImpl = fetch, mock = false, log = console.log }) {
   const box = createSecretBox(`${secret}:clay`);
   const doFetch = mock ? mockFetch() : fetchImpl;
   let refCache = null;
@@ -228,7 +232,19 @@ function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = 
     const c = await load();
     const key = c && box.open(c.key);
     if (!key) throw httpError(400, 'Clay isn\'t connected. An admin can connect it under Settings → Clay.');
-    return { c, http: makeHttp(key, doFetch) };
+    const http = makeHttp(key, doFetch);
+    if (rootDb && tenantId != null && c.account && !c.account.workspaceId) {
+      // Connected before workspaces were registered: register it now (once).
+      try {
+        const a = await verify(http);
+        c.account = { ...c.account, workspaceId: a.workspaceId };
+        await claimWorkspace(c.account);
+        await putSetting(SETTING_KEY, c);
+      } catch (err) {
+        if (err.status === 409) { log(`Clay for ${tenantName || tenantId}: ${err.message}`); throw err; }
+      }
+    }
+    return { c, http };
   }
   const mask = (k) => (k ? `${k.slice(0, 4)}…${k.slice(-4)}` : '');
   const routineInfo = (r) => (r ? { id: r.id, name: r.name, manual: !!r.manual, notListed: !!r.notListed, inputs: r.inputs, missing: r.inputs.filter((i) => i.required && !i.field).map((i) => i.label || i.name),
@@ -243,23 +259,45 @@ function createClayService({ db, secret, fetchImpl = fetch, mock = false, log = 
       enrich: c ? routineInfo(c.enrich) : null, send: c ? routineInfo(c.send) : null,
     };
   }
+  // ---------- One Clay workspace per customer ----------
+  const claimKey = (a) => (a && a.workspaceId ? `clay_workspace:${a.workspaceId}` : null);
+  async function claimWorkspace(account, oldAccount) {
+    if (!rootDb || tenantId == null) return;
+    const k = claimKey(account);
+    if (!k) throw httpError(400, 'Clay didn\'t say which workspace the key belongs to – try again.');
+    const owner = await rootDb.get('SELECT value FROM platform.kv WHERE key = $1', [k]);
+    if (owner && String(owner.value) !== String(tenantId)) {
+      throw httpError(409, `The Clay workspace ${account.workspace || ''} is already connected to another customer in playdesc. Each customer needs its own Clay workspace – use an API key from this customer's workspace.`.replace(/\s+/g, ' '));
+    }
+    await rootDb.run(`INSERT INTO platform.kv (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [k, String(tenantId)]);
+    if (oldAccount && claimKey(oldAccount) && claimKey(oldAccount) !== k) await releaseWorkspace(oldAccount);
+  }
+  async function releaseWorkspace(account) {
+    const k = claimKey(account);
+    if (!rootDb || tenantId == null || !k) return;
+    await rootDb.run('DELETE FROM platform.kv WHERE key = $1 AND value = $2', [k, String(tenantId)]);
+  }
+
   async function verify(http) {
     const me = (await http('GET', '/me')).data || {};
     const credits = await http('GET', '/credits/balance').then((r) => r.data, () => null);
-    return { workspace: clean(me.workspace && me.workspace.name, 120), user: clean(me.user && me.user.name, 120), credits: credits && typeof credits.balance === 'number' ? credits.balance : null };
+    return { workspace: clean(me.workspace && me.workspace.name, 120), workspaceId: clean(me.workspace && me.workspace.id, 80), user: clean(me.user && me.user.name, 120), credits: credits && typeof credits.balance === 'number' ? credits.balance : null };
   }
   async function connect(key, { by = '' } = {}) {
     key = String(key || '').trim();
     if (key.length < 10 || key.length > 500 || /\s/.test(key)) throw httpError(400, 'Paste the Clay API key.');
     const account = await verify(makeHttp(key, doFetch));
     const old = await load();
+    await claimWorkspace(account, old && old.account);
     // A new key for the same workspace keeps the chosen functions.
     const keep = old && old.account && old.account.workspace === account.workspace;
     await putSetting(SETTING_KEY, { key: box.seal(key), account, connectedAt: new Date().toISOString(), connectedBy: clean(by, 120), enrich: keep ? old.enrich : null, send: keep ? old.send : null });
-    log(`Clay connected: ${account.workspace || '?'} by ${by || '?'}`);
+    log(`Clay connected for ${tenantName || `customer ${tenantId ?? '?'}`}: ${account.workspace || '?'} by ${by || '?'}`);
     return publicConfig();
   }
   async function disconnect() {
+    const old = await load();
+    await releaseWorkspace(old && old.account);
     await db.run('DELETE FROM settings WHERE key = $1', [SETTING_KEY]);
     return publicConfig();
   }

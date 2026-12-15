@@ -177,7 +177,7 @@ function makeContextFactory(config) {
     const ai = createAiService({ db, secret: config.sessionSecret, mock: config.mock, sharedConfig });
     const limits = createLimitsService({ db, linkup, schedule, listAccounts: () => connections.linkedinAccounts() });
     const crm = createCrmService({ db, secret: config.sessionSecret, mock: config.mock });
-    const clay = createClayService({ db, secret: config.sessionSecret, mock: config.mock });
+    const clay = createClayService({ db, rootDb, tenantId: t.id, tenantName: t.name, secret: config.sessionSecret, mock: config.mock });
     const noteMax = (accountId) => limits.noteMax(accountId);
     let replyCheck = null; // set below, once the flows service exists
     const prospects = createProspectsService({ db, linkup, ai, schedule, noteMax, listAccounts: () => connections.linkedinAccounts(),
